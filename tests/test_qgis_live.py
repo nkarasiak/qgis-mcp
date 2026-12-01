@@ -8,6 +8,8 @@ import pytest
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "src"))
 
+from conftest import LIVE_PORT
+
 from qgis_mcp.client import QgisMCPClient
 
 # --- Fixtures ---
@@ -15,9 +17,9 @@ from qgis_mcp.client import QgisMCPClient
 
 @pytest.fixture(scope="module")
 def client():
-    c = QgisMCPClient()
+    c = QgisMCPClient(port=LIVE_PORT)
     if not c.connect():
-        pytest.skip("QGIS MCP Server is not running on localhost:9876")
+        pytest.skip(f"QGIS MCP Server is not running on localhost:{LIVE_PORT}")
     yield c
     c.disconnect()
 
@@ -1211,7 +1213,7 @@ def test_drift_is_logged_once_and_never_shown_on_the_canvas(client):
     from qgis_mcp.protocol import HEADER_STRUCT
 
     def raw_ping(version):
-        sock = socket.create_connection(("localhost", 9876), timeout=10)
+        sock = socket.create_connection(("localhost", LIVE_PORT), timeout=10)
         try:
             payload = json.dumps(
                 {
@@ -1267,7 +1269,7 @@ def test_client_version_is_untrusted_input(client):
     from qgis_mcp.protocol import HEADER_STRUCT
 
     def raw_command(envelope):
-        sock = socket.create_connection(("localhost", 9876), timeout=10)
+        sock = socket.create_connection(("localhost", LIVE_PORT), timeout=10)
         try:
             payload = json.dumps(envelope).encode()
             sock.sendall(HEADER_STRUCT.pack(len(payload)) + payload)
@@ -1310,7 +1312,7 @@ def test_the_plugin_never_shows_a_peer_authored_fix_command(client):
     from qgis_mcp.protocol import HEADER_STRUCT
 
     def raw_command(envelope):
-        sock = socket.create_connection(("localhost", 9876), timeout=10)
+        sock = socket.create_connection(("localhost", LIVE_PORT), timeout=10)
         try:
             payload = json.dumps(envelope).encode()
             sock.sendall(HEADER_STRUCT.pack(len(payload)) + payload)
@@ -1569,9 +1571,9 @@ def test_timeout_closes_the_socket_instead_of_desyncing_it(client):
     a previous call's result. Closing the socket is what prevents it, so this
     uses a throwaway connection rather than the module-scoped one.
     """
-    probe = QgisMCPClient()
+    probe = QgisMCPClient(port=LIVE_PORT)
     if not probe.connect():
-        pytest.skip("QGIS MCP Server is not running on localhost:9876")
+        pytest.skip(f"QGIS MCP Server is not running on localhost:{LIVE_PORT}")
     try:
         with pytest.raises(ConnectionError):
             probe.send_command("execute_code", {"code": "import time; time.sleep(3)"}, timeout=1)

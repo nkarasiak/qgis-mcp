@@ -631,14 +631,14 @@ class TestEdgeCases:
         resp = client.send_command("get_layer_features", {"layer_id": "nonexistent", "limit": 1})
         assert resp["status"] == "error"
 
-    def test_invalid_expression_returns_empty(self, client, cities_layer):
-        """Invalid expressions return success with 0 features (QGIS silently filters)."""
+    def test_invalid_expression_is_refused(self, client, cities_layer):
+        """A broken filter is an error, not an empty match (8fdb9fa)."""
         resp = client.send_command(
             "get_layer_features",
             {"layer_id": cities_layer, "expression": "))) INVALID ((((", "limit": 1},
         )
-        assert resp["status"] == "success"
-        assert len(resp["result"]["features"]) == 0
+        assert resp["status"] == "error"
+        assert "expression" in resp["message"].lower()
 
     def test_large_payload(self, client):
         """Ensure large responses don't break the socket framing."""

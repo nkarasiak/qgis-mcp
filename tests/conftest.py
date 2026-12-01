@@ -1,5 +1,6 @@
 """Shared fixtures: integration tests (running QGIS plugin) and the stubbed-qgis handler tests."""
 
+import os
 import sys
 import types
 import uuid
@@ -15,6 +16,9 @@ from qgis_mcp.server import _ConfirmSchema
 
 PLUGIN_DIR = Path(__file__).resolve().parents[1] / "qgis_mcp_plugin"
 # Every module the handler package imports at module level from outside the plugin.
+# The QGIS the live tests drive: QGIS_MCP_PORT=9877 targets a second window.
+LIVE_PORT = int(os.environ.get("QGIS_MCP_PORT", "9876"))
+
 QGIS_MODULES = (
     "processing",
     "qgis",
@@ -217,9 +221,9 @@ CITIES = [
 
 def make_client():
     """Create and connect a fresh QgisMCPClient."""
-    c = QgisMCPClient()
+    c = QgisMCPClient(port=LIVE_PORT)
     if not c.connect():
-        pytest.skip("QGIS MCP Server is not running on localhost:9876")
+        pytest.skip(f"QGIS MCP Server is not running on localhost:{LIVE_PORT}")
     return c
 
 
@@ -231,9 +235,9 @@ def make_client():
 @pytest.fixture(scope="session")
 def client():
     """Single client connection shared across all test modules."""
-    c = QgisMCPClient()
+    c = QgisMCPClient(port=LIVE_PORT)
     if not c.connect():
-        pytest.skip("QGIS MCP Server is not running on localhost:9876")
+        pytest.skip(f"QGIS MCP Server is not running on localhost:{LIVE_PORT}")
     yield c
     c.disconnect()
 
@@ -306,7 +310,7 @@ def mock_connection():
     """
     client = MagicMock(spec=QgisMCPClient)
     client.socket = MagicMock()
-    client.socket.getpeername.return_value = ("localhost", 9876)
+    client.socket.getpeername.return_value = ("localhost", LIVE_PORT)
 
     def returns(result):
         client.send_command.return_value = {"status": "success", "result": result}

@@ -152,3 +152,21 @@ def test_batch_default_budget_is_the_processing_timeout(processing):
     assert [r["status"] for r in result["results"]] == ["success", "success"]
     assert "timed_out" not in result
     assert budgets[0] == pytest.approx(server._PROCESSING_TIMEOUT, abs=0.1)
+
+
+def test_plugin_info_finds_the_plugin_folder(system, plugin_handlers, monkeypatch, tmp_path):
+    # pluginMetadata(name, "path") is no metadata key: QGIS answered "__error__".
+    mod = plugin_handlers.system
+    (tmp_path / "demo").mkdir()
+    monkeypatch.setattr(mod, "available_plugins", ["demo"])
+    monkeypatch.setattr(mod, "active_plugins", ["demo"])
+    monkeypatch.setattr(mod, "plugin_paths", [str(tmp_path / "elsewhere"), str(tmp_path)])
+    monkeypatch.setattr(
+        mod, "pluginMetadata", lambda name, key: "1.0" if key == "version" else "__error__"
+    )
+
+    info = system.get_plugin_info("demo")
+
+    assert info["path"] == str(tmp_path / "demo")
+    assert info["version"] == "1.0"
+    assert info["author"] == ""

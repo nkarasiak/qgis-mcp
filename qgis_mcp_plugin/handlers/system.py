@@ -27,7 +27,13 @@ from qgis.core import (
     QgsSettings,
     QgsVectorLayer,
 )
-from qgis.utils import active_plugins, available_plugins, pluginMetadata, reloadPlugin
+from qgis.utils import (
+    active_plugins,
+    available_plugins,
+    plugin_paths,
+    pluginMetadata,
+    reloadPlugin,
+)
 
 from ..compat import MSG_INFO
 from ..constants import plugin_version
@@ -345,13 +351,21 @@ class SystemHandlers:
     def get_plugin_info(self, plugin_name, **kwargs):
         if plugin_name not in available_plugins and plugin_name not in active_plugins:
             raise CommandError(f"Plugin not found: {plugin_name}")
+
+        def meta(key):
+            # QGIS answers a key metadata.txt lacks with the string "__error__".
+            value = pluginMetadata(plugin_name, key)
+            return "" if value in (None, "__error__") else value
+
+        # "path" is no metadata.txt key: look for the folder where QGIS loads plugins.
+        folders = (os.path.join(root, plugin_name) for root in plugin_paths)
         return {
             "name": plugin_name,
             "enabled": plugin_name in active_plugins,
-            "version": pluginMetadata(plugin_name, "version") or "",
-            "description": pluginMetadata(plugin_name, "description") or "",
-            "author": pluginMetadata(plugin_name, "author") or "",
-            "path": pluginMetadata(plugin_name, "path") or "",
+            "version": meta("version"),
+            "description": meta("description"),
+            "author": meta("author"),
+            "path": next((f for f in folders if os.path.isdir(f)), ""),
         }
 
     @command
