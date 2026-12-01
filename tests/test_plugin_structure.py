@@ -231,6 +231,24 @@ def _commands_of_read_only_tools():
     return commands
 
 
+def _wire_set(name):
+    """A frozenset({...}) literal assigned in wire.py, or the literal right of its `|`."""
+    tree = ast.parse(_read(os.path.join(PLUGIN_DIR, "wire.py")))
+    value = next(
+        node.value
+        for node in ast.walk(tree)
+        if isinstance(node, ast.Assign) and node.targets[0].id == name
+    )
+    if isinstance(value, ast.BinOp):
+        value = value.right
+    return ast.literal_eval(value.args[0])
+
+
+def test_read_only_commands_are_exactly_the_read_only_tools():
+    """Restricted mode's default and the journal's exclusions both rest on this set."""
+    assert _wire_set("READ_ONLY_COMMANDS") == _commands_of_read_only_tools()
+
+
 def test_the_journal_leaves_out_exactly_the_read_only_commands():
     """export_session replays what changed something: the read-only tools' commands.
 
@@ -244,10 +262,6 @@ def test_the_journal_leaves_out_exactly_the_read_only_commands():
         "restore_checkpoint",
         "start_processing_job",
     }
-    tree = ast.parse(_read(os.path.join(PLUGIN_DIR, "wire.py")))
-    unrecorded = next(
-        ast.literal_eval(node.value.args[0])
-        for node in ast.walk(tree)
-        if isinstance(node, ast.Assign) and node.targets[0].id == "UNRECORDED_COMMANDS"
-    )
-    assert unrecorded - bookkeeping == _commands_of_read_only_tools()
+    src = _read(os.path.join(PLUGIN_DIR, "wire.py"))
+    assert "UNRECORDED_COMMANDS = READ_ONLY_COMMANDS | frozenset(" in src
+    assert _wire_set("UNRECORDED_COMMANDS") == bookkeeping

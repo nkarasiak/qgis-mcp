@@ -39,6 +39,113 @@ BATCH_BLOCKED_COMMANDS = frozenset(
 )
 
 
+# Commands of the read-only MCP tools: what restricted mode allows by default.
+# Mirrors qgis_mcp_plugin/wire.py's frozenset of the same name; tests assert the
+# two stay identical, and that both match the tools' readOnlyHint.
+READ_ONLY_COMMANDS = frozenset(
+    {
+        "diagnose",
+        "evaluate_expression",
+        "find_layer",
+        "get_3d_screenshot",
+        "get_active_layer",
+        "get_algorithm_help",
+        "get_bookmarks",
+        "get_canvas_extent",
+        "get_canvas_scale",
+        "get_canvas_screenshot",
+        "get_edit_status",
+        "get_field_statistics",
+        "get_layer_crs",
+        "get_layer_extent",
+        "get_layer_features",
+        "get_layer_labeling",
+        "get_layer_tree",
+        "get_layers",
+        "get_layout_info",
+        "get_map_themes",
+        "get_message_log",
+        "get_plugin_info",
+        "get_processing_job",
+        "get_processing_providers",
+        "get_project_info",
+        "get_project_variables",
+        "get_qgis_info",
+        "get_raster_info",
+        "get_selection",
+        "get_setting",
+        "get_unique_values",
+        "identify_features",
+        "list_checkpoints",
+        "list_connection_tables",
+        "list_connections",
+        "list_layouts",
+        "list_plugins",
+        "list_processing_algorithms",
+        "list_processing_models",
+        "ping",
+        "sample_raster_values",
+        "transform_coordinates",
+        "validate_expression",
+    }
+)
+
+
+# Values of QGIS_MCP_MODE that leave every command available.
+FULL_MODES = frozenset({"", "full"})
+
+# In QGIS_MCP_ALLOW: every command, so QGIS_MCP_DENY alone says what is refused.
+ALL_COMMANDS = "*"
+
+
+def _command_names(environ, name):
+    raw = environ.get(name, "")
+    return frozenset(part.strip() for part in raw.split(",") if part.strip())
+
+
+def restricted_mode_on(environ=None):
+    """Whether QGIS_MCP_MODE asks for restricted mode. ValueError for an unknown mode."""
+    environ = os.environ if environ is None else environ
+    mode = environ.get("QGIS_MCP_MODE", "").strip().lower()
+    if mode in FULL_MODES:
+        return False
+    if mode != "restricted":
+        raise ValueError(f"QGIS_MCP_MODE={mode!r} is not 'restricted' or 'full'")
+    return True
+
+
+def restricted_commands(environ=None, known=None):
+    """The commands restricted mode lets through, or None when it is off.
+
+    Same rules as ``restricted_commands`` in qgis_mcp_plugin/wire.py, which is
+    what enforces them; a test runs both on the same environments.
+
+    ``QGIS_MCP_MODE=restricted`` starts from READ_ONLY_COMMANDS; ``QGIS_MCP_ALLOW``
+    adds and ``QGIS_MCP_DENY`` removes comma-separated command names, deny
+    winning. ``QGIS_MCP_ALLOW=*`` adds every command in *known*, for a setup
+    that only refuses what QGIS_MCP_DENY names. Unset, empty or ``full`` leaves restricted mode off. Any other mode
+    raises ValueError rather than guessing which one was meant, and so does a
+    name in either list that is not in *known* (when given), since a misspelt
+    deny would otherwise leave the command allowed without a word.
+    """
+    environ = os.environ if environ is None else environ
+    if not restricted_mode_on(environ):
+        return None
+    allow = _command_names(environ, "QGIS_MCP_ALLOW")
+    deny = _command_names(environ, "QGIS_MCP_DENY")
+    if ALL_COMMANDS in allow:
+        if known is None:
+            raise ValueError(f"QGIS_MCP_ALLOW={ALL_COMMANDS} needs the list of known commands")
+        allow = (allow - {ALL_COMMANDS}) | frozenset(known)
+    if known is not None:
+        unknown = sorted((allow | deny) - frozenset(known))
+        if unknown:
+            raise ValueError(
+                f"QGIS_MCP_ALLOW/QGIS_MCP_DENY name unknown commands: {', '.join(unknown)}"
+            )
+    return (READ_ONLY_COMMANDS | allow) - deny
+
+
 class CommandTimeout(ConnectionError):
     """The command reached QGIS but the client gave up waiting for its response.
 

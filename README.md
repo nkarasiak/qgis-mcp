@@ -369,6 +369,8 @@ Groups: `system`, `project`, `layer`, `features`, `selection`, `style`, `canvas`
 | `QGIS_MCP_LOG_LEVEL` | `INFO` | File log level |
 | `QGIS_MCP_TOOL_MODE` | `granular` | `granular` (125 tools) or `compound` (27 grouped) |
 | `QGIS_MCP_AUTO_CONFIRM` | on | Confirmation elicitation on destructive tools (`execute_code`, `remove_layer`, `delete_features`, ...) is skipped by default: your client already asks before running them, so it was a second prompt for the same call. Set to `0`/`false`/`no`/`off` to elicit anyway - worth it only for a client that runs tools unattended. |
+| `QGIS_MCP_MODE` | _(unset)_ | `restricted` turns on [restricted mode](#restricted-mode): only the commands it allows reach QGIS. Unset or `full`: every tool, as before. |
+| `QGIS_MCP_ALLOW` / `QGIS_MCP_DENY` | _(unset)_ | In restricted mode, comma-separated command names added to or removed from the read-only default (deny wins). `QGIS_MCP_ALLOW=*` allows every command, so `QGIS_MCP_DENY` alone says what is refused. |
 
 ### Authentication
 
@@ -392,6 +394,17 @@ By default the socket has **no authentication** - it binds to `localhost` only, 
 The token is compared in constant time. When `QGIS_MCP_TOKEN` is unset (the default), behaviour is unchanged. This raises the bar against other local users/processes; a process running as the same user can still read the token from your config, so it is not a sandbox.
 
 One exception: binding the plugin to a **non-loopback address** requires a token. Exposing arbitrary PyQGIS execution to the network without authentication is not a state you should be able to reach by accident, so the plugin refuses to start on such an address until `QGIS_MCP_TOKEN` is set (in QGIS and in the MCP server).
+
+### Restricted mode
+
+Off by default. With `QGIS_MCP_MODE=restricted` set in the environment QGIS runs in (the plugin is what enforces it) and in the MCP server's `env`, only some commands run:
+
+- by default, the commands of the read-only tools (layer and project information, feature reads, expressions, statistics, screenshots...). Everything else, including commands added by a later release, is refused;
+- `QGIS_MCP_ALLOW` adds commands and `QGIS_MCP_DENY` removes them, as comma-separated command names. `QGIS_MCP_ALLOW=*` starts from every command instead, for a setup that only refuses a few, for example `QGIS_MCP_DENY=execute_code,execute_sql,execute_connection_sql`.
+
+The plugin refuses any other command before looking at it, also when it comes straight from the socket or inside a batch, and the MCP server does not show the matching tools to the model. A misspelt mode or command name stops both from starting. Compound tool mode is refused in restricted mode, since one compound tool groups several commands. `diagnose` lists the commands allowed.
+
+Command names are the plugin's: they match the tool names except `render_map` (`render_map_base64`) and `batch_commands` (`batch`). `render_map` is not in the read-only default because it can write a file.
 
 ### Multiple QGIS instances
 

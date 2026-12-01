@@ -63,6 +63,7 @@ from qgis_mcp.helpers import (
     make_project_response,
     make_render_response,
 )
+from qgis_mcp.protocol import restricted_commands, restricted_mode_on
 
 
 def _setup_logging() -> logging.Logger:
@@ -3302,6 +3303,57 @@ if _tool_mode == "compound":
     mcp._tool_manager._tools.clear()
     register_compound_tools(mcp, _send, _confirm_destructive)
     logger.info(f"Compound tool mode: {len(mcp._tool_manager._tools)} tools registered")
+
+
+# ---------------------------------------------------------------------------
+# Restricted mode (opt-in via QGIS_MCP_MODE=restricted)
+# ---------------------------------------------------------------------------
+
+# Granular tools whose plugin command is not their own name. None: the tool
+# never reaches the plugin. Every other tool sends exactly its own name, which
+# test_restricted_mode pins against the tools' source.
+TOOL_COMMANDS = {
+    "render_map": "render_map_base64",
+    "batch_commands": "batch",
+    "list_qgis_instances": None,
+}
+
+
+def restrict_tools(server, tool_mode, environ=None):
+    """Drop the tools restricted mode refuses, so the model never sees them.
+
+    The plugin is what enforces the mode (a direct socket client never comes
+    through here); this keeps the two halves showing the same thing. Returns
+    the allowed commands, or None when the mode is off. Raises SystemExit for a
+    configuration it cannot honour: a bad mode or command name, or compound
+    mode, whose grouped tools would hide refused actions inside allowed ones.
+    """
+    try:
+        on = restricted_mode_on(environ)
+    except ValueError as e:
+        raise SystemExit(f"Restricted mode: {e}") from None
+    if not on:
+        return None
+    if tool_mode != "granular":
+        raise SystemExit(
+            "QGIS_MCP_MODE=restricted needs QGIS_MCP_TOOL_MODE=granular: a compound "
+            "tool groups several commands, so it cannot be shown or hidden as one."
+        )
+    tools = server._tool_manager._tools
+    known = {TOOL_COMMANDS.get(name, name) for name in tools} - {None}
+    try:
+        allowed = restricted_commands(environ, known=known)
+    except ValueError as e:
+        raise SystemExit(f"Restricted mode: {e}") from None
+    for name in list(tools):
+        command = TOOL_COMMANDS.get(name, name)
+        if command is not None and command not in allowed:
+            del tools[name]
+    return allowed
+
+
+if restrict_tools(mcp, _tool_mode) is not None:
+    logger.info(f"Restricted mode: {len(mcp._tool_manager._tools)} tools registered")
 
 
 def _strip_schema_titles() -> None:

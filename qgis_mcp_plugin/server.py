@@ -59,6 +59,7 @@ from .wire import (
     OutboundBuffer,
     OutboundOverflow,
     frame,
+    restricted_commands,
 )
 
 # Returned by execute_command on a rejected token, and matched in
@@ -278,6 +279,21 @@ class QgisMCPServer(
             QgsMessageLog.logMessage(self.start_error, self.LOG_TAG, MSG_CRITICAL)
             self.running = False
             return False
+
+        # Restricted mode is read again on every command (_dispatch), like the
+        # token; checking it here turns a misspelt mode or command name into a
+        # start error instead of a server that refuses everything.
+        try:
+            allowed = restricted_commands(known=COMMANDS)
+        except ValueError as e:
+            self.start_error = f"Restricted mode: {e}"
+            QgsMessageLog.logMessage(self.start_error, self.LOG_TAG, MSG_CRITICAL)
+            self.running = False
+            return False
+        if allowed is not None:
+            QgsMessageLog.logMessage(
+                f"Restricted mode: {len(allowed)} commands allowed", self.LOG_TAG, MSG_INFO
+            )
 
         # An IPv6 literal ("::1") cannot be bound by an AF_INET socket.
         family = socket.AF_INET6 if ":" in str(self.host) else socket.AF_INET
@@ -617,11 +633,37 @@ class QgisMCPServer(
             self._signatures[cmd_type] = entry
         return entry
 
+    def _restriction_refusal(self, cmd_type):
+        """The error response for a command restricted mode refuses, else None."""
+        try:
+            allowed = restricted_commands(known=COMMANDS)
+        except ValueError:
+            allowed = frozenset()  # start() reports the bad setting; fail closed
+        if allowed is None or (isinstance(cmd_type, str) and cmd_type in allowed):
+            return None
+        QgsMessageLog.logMessage(
+            f"Refused in restricted mode: {cmd_type!r}", self.LOG_TAG, MSG_WARNING
+        )
+        return {
+            "status": "error",
+            "message": (
+                f"{cmd_type!r} is not available in restricted mode "
+                "(QGIS_MCP_MODE=restricted; QGIS_MCP_ALLOW in QGIS's environment adds commands)"
+            ),
+        }
+
     def _dispatch(self, command):
         """Dispatch an already-authenticated command to its handler."""
         try:
             cmd_type = command.get("type")
             params = command.get("params", {})
+
+            # Restricted mode, before anything else: a refused command, known or
+            # not, gets the same answer, so it reveals nothing about itself or
+            # its parameters. Batch entries come through here too.
+            refusal = self._restriction_refusal(cmd_type)
+            if refusal is not None:
+                return refusal
 
             # Untrusted socket input: `type` may be any JSON value, so check it
             # is a string before the set lookup (an unhashable one would raise)

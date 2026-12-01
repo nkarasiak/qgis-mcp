@@ -8,6 +8,7 @@ side. Must stay importable on Python 3.9 (QGIS 3.28 ships it).
 from __future__ import annotations
 
 import errno
+import os
 import struct
 
 HEADER_STRUCT = struct.Struct(">I")  # 4-byte big-endian uint32 length prefix
@@ -42,14 +43,11 @@ BATCH_BLOCKED_COMMANDS = frozenset(
     }
 )
 
-# Commands left out of the session journal that export_session replays: the
-# read-only ones (a test pins them to the MCP tools' readOnlyHint), plus the
-# bookkeeping that makes no sense in a replay. `batch` is out because each
-# command in it is journaled on its own; start_processing_job is journaled
-# when the job finishes, as the execute_processing call a replay can wait on.
-UNRECORDED_COMMANDS = frozenset(
+# The commands of the read-only MCP tools (a test pins them to the tools'
+# readOnlyHint). Mirrors qgis_mcp.protocol's frozenset of the same name; tests
+# assert the two stay identical. It is what restricted mode allows by default.
+READ_ONLY_COMMANDS = frozenset(
     {
-        # read-only
         "diagnose",
         "evaluate_expression",
         "find_layer",
@@ -93,7 +91,16 @@ UNRECORDED_COMMANDS = frozenset(
         "sample_raster_values",
         "transform_coordinates",
         "validate_expression",
-        # bookkeeping
+    }
+)
+
+# Commands left out of the session journal that export_session replays: the
+# read-only ones, plus the bookkeeping that makes no sense in a replay. `batch`
+# is out because each command in it is journaled on its own;
+# start_processing_job is journaled when the job finishes, as the
+# execute_processing call a replay can wait on.
+UNRECORDED_COMMANDS = READ_ONLY_COMMANDS | frozenset(
+    {
         "batch",
         "cancel_processing_job",
         "create_checkpoint",
@@ -102,6 +109,59 @@ UNRECORDED_COMMANDS = frozenset(
         "start_processing_job",
     }
 )
+
+
+# Values of QGIS_MCP_MODE that leave every command available.
+FULL_MODES = frozenset({"", "full"})
+
+# In QGIS_MCP_ALLOW: every command, so QGIS_MCP_DENY alone says what is refused.
+ALL_COMMANDS = "*"
+
+
+def _command_names(environ, name):
+    raw = environ.get(name, "")
+    return frozenset(part.strip() for part in raw.split(",") if part.strip())
+
+
+def restricted_mode_on(environ=None):
+    """Whether QGIS_MCP_MODE asks for restricted mode. ValueError for an unknown mode."""
+    environ = os.environ if environ is None else environ
+    mode = environ.get("QGIS_MCP_MODE", "").strip().lower()
+    if mode in FULL_MODES:
+        return False
+    if mode != "restricted":
+        raise ValueError(f"QGIS_MCP_MODE={mode!r} is not 'restricted' or 'full'")
+    return True
+
+
+def restricted_commands(environ=None, known=None):
+    """The commands restricted mode lets through, or None when it is off.
+
+    ``QGIS_MCP_MODE=restricted`` starts from READ_ONLY_COMMANDS; ``QGIS_MCP_ALLOW``
+    adds and ``QGIS_MCP_DENY`` removes comma-separated command names, deny
+    winning. ``QGIS_MCP_ALLOW=*`` adds every command in *known*, for a setup
+    that only refuses what QGIS_MCP_DENY names. Unset, empty or ``full`` leaves restricted mode off. Any other mode
+    raises ValueError rather than guessing which one was meant, and so does a
+    name in either list that is not in *known* (when given), since a misspelt
+    deny would otherwise leave the command allowed without a word.
+    """
+    environ = os.environ if environ is None else environ
+    if not restricted_mode_on(environ):
+        return None
+    allow = _command_names(environ, "QGIS_MCP_ALLOW")
+    deny = _command_names(environ, "QGIS_MCP_DENY")
+    if ALL_COMMANDS in allow:
+        if known is None:
+            raise ValueError(f"QGIS_MCP_ALLOW={ALL_COMMANDS} needs the list of known commands")
+        allow = (allow - {ALL_COMMANDS}) | frozenset(known)
+    if known is not None:
+        unknown = sorted((allow | deny) - frozenset(known))
+        if unknown:
+            raise ValueError(
+                f"QGIS_MCP_ALLOW/QGIS_MCP_DENY name unknown commands: {', '.join(unknown)}"
+            )
+    return (READ_ONLY_COMMANDS | allow) - deny
+
 
 # Errnos meaning "socket buffer full, try again later" rather than a real error.
 _WOULD_BLOCK = frozenset({errno.EAGAIN, errno.EWOULDBLOCK})

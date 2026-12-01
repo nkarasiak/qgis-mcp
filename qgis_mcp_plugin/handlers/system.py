@@ -38,7 +38,8 @@ from qgis.utils import (
 from ..compat import MSG_INFO
 from ..constants import PLUGIN_PACKAGE, plugin_version
 from ..errors import CommandError
-from ..registry import command
+from ..registry import COMMANDS, command
+from ..wire import restricted_commands
 
 
 class _CodeDeadline(BaseException):
@@ -169,6 +170,16 @@ class SystemHandlers:
 
         # 2. Plugin version
         check("plugin_version", plugin_version)
+
+        # 2b. Restricted mode: which commands this QGIS accepts, so a user can
+        # see why a tool is missing or refused.
+        def restriction():
+            allowed = restricted_commands(known=COMMANDS)
+            if allowed is None:
+                return {"mode": "full"}
+            return {"mode": "restricted", "allowed": sorted(allowed)}
+
+        check("restricted_mode", restriction)
 
         # 3. Connected clients
         client_count = len(self.clients)
