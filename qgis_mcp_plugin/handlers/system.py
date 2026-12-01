@@ -174,6 +174,15 @@ class SystemHandlers:
         client_count = len(self.clients)
         checks.append({"name": "connected_clients", "status": "ok", "detail": client_count})
 
+        if self._allowed is not None:
+            checks.append(
+                {
+                    "name": "restricted_mode",
+                    "status": "ok",
+                    "detail": {"mode": "restricted", "allowed": sorted(self._allowed)},
+                }
+            )
+
         # 3b. Which MCP server versions have talked to this plugin. The client
         # adds its own comparison (version_match), but reporting it from the
         # plugin's side covers several clients on one QGIS, where only some are

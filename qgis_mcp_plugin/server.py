@@ -59,6 +59,7 @@ from .wire import (
     UNRECORDED_COMMANDS,
     OutboundBuffer,
     OutboundOverflow,
+    allowed_commands,
     frame,
 )
 
@@ -257,12 +258,24 @@ class QgisMCPServer(
     # "" is deliberately absent: binding it means INADDR_ANY, every interface.
     _LOOPBACK_HOSTS = frozenset({"localhost", "127.0.0.1", "::1"})
 
+    # None = unrestricted; else the commands QGIS_MCP_MODE=restricted allows.
+    _allowed = None
+
     def start(self):
         """Start the server"""
         self.running = True
         self.start_error = None
         # After this, only os.environ holds the token (see the helper docstring).
         hide_token_from_process_environment()
+
+        # A bad restriction is a refusal to start, never an open server.
+        try:
+            self._allowed = allowed_commands(os.environ, COMMANDS)
+        except ValueError as exc:
+            self.start_error = str(exc)
+            QgsMessageLog.logMessage(self.start_error, self.LOG_TAG, MSG_CRITICAL)
+            self.running = False
+            return False
 
         # Refuse to expose an unauthenticated execute_code endpoint beyond this
         # machine. On loopback the token is advisory (a same-user process can
@@ -633,6 +646,16 @@ class QgisMCPServer(
             if not isinstance(cmd_type, str) or cmd_type not in COMMANDS:
                 QgsMessageLog.logMessage(f"Unknown command: {cmd_type}", self.LOG_TAG, MSG_WARNING)
                 return {"status": "error", "message": f"Unknown command type: {cmd_type}"}
+            # Before the signature check, so a refused command says nothing about
+            # its parameters.
+            if self._allowed is not None and cmd_type not in self._allowed:
+                QgsMessageLog.logMessage(
+                    f"Refused (restricted): {cmd_type}", self.LOG_TAG, MSG_WARNING
+                )
+                return {
+                    "status": "error",
+                    "message": f"Command {cmd_type!r} is not allowed: QGIS MCP is in restricted mode",
+                }
             if not isinstance(params, dict):
                 return {"status": "error", "message": "Invalid params: expected an object"}
             handler = getattr(self, cmd_type)

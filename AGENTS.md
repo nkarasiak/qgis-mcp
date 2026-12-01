@@ -50,6 +50,8 @@ uv run --no-sync pytest tests/ -v
 | `QGIS_MCP_LOG_FILE` | `~/.local/share/qgis-mcp/server.log` | Log file path (empty to disable file logging) |
 | `QGIS_MCP_LOG_LEVEL` | `INFO` | File log level (`DEBUG`, `INFO`, `WARNING`, `ERROR`) |
 | `QGIS_MCP_TOOL_MODE` | `granular` | Tool registration mode: `granular` (125 tools) or `compound` (27 grouped tools) |
+| `QGIS_MCP_MODE` | _(unset)_ | `restricted` allows only the read-only commands (plus `batch`, whose entries are checked one by one). Set it for QGIS (the plugin enforces it in `_dispatch`, before the signature check; an unknown command stays refused) and for the MCP server (it drops the refused tools; `list_qgis_instances` stays). Another value, or `QGIS_MCP_ALLOW`/`QGIS_MCP_DENY` without it, refuses to start rather than run unrestricted. Not supported with compound tool mode (#63). |
+| `QGIS_MCP_ALLOW`, `QGIS_MCP_DENY` | _(unset)_ | Comma-separated command names added to / removed from the restricted preset. A name that is not a command makes the plugin refuse to start. The preset is `wire.READ_ONLY_COMMANDS`, mirrored in `protocol.py`; `allowed_commands()` exists in both and a test pins them equal. `diagnose` reports a `restricted_mode` check. |
 | `QGIS_MCP_AUTO_CONFIRM` | on | `0`/`false`/`no`/`off` makes `_confirm_destructive` elicit; anything else (including unset) skips it. Default-skip because MCP clients gate destructive tool calls themselves - see the confirmation note in Key Details. |
 
 ## MCP Tools, Resources, Prompts, Protocol Features

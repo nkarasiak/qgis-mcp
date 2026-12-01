@@ -231,26 +231,15 @@ def _commands_of_read_only_tools():
     return commands
 
 
-def test_the_journal_leaves_out_exactly_the_read_only_commands():
-    """export_session replays what changed something: the read-only tools' commands.
-
-    Anything else in UNRECORDED_COMMANDS has to be listed here on purpose.
-    """
-    bookkeeping = {
-        "batch",
-        "cancel_processing_job",
-        "create_checkpoint",
-        "export_session",
-        "restore_checkpoint",
-        "start_processing_job",
-    }
+def test_read_only_commands_are_exactly_the_read_only_tools():
+    """The journal skips them and restricted mode allows them: both rest on readOnlyHint."""
     tree = ast.parse(_read(os.path.join(PLUGIN_DIR, "wire.py")))
-    unrecorded = next(
+    read_only = next(
         ast.literal_eval(node.value.args[0])
         for node in ast.walk(tree)
-        if isinstance(node, ast.Assign) and node.targets[0].id == "UNRECORDED_COMMANDS"
+        if isinstance(node, ast.Assign) and node.targets[0].id == "READ_ONLY_COMMANDS"
     )
-    assert unrecorded - bookkeeping == _commands_of_read_only_tools()
+    assert read_only == _commands_of_read_only_tools()
 
 
 def test_token_hidden_from_process_environment_but_not_os_environ(plugin_handlers, monkeypatch):

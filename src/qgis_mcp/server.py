@@ -63,6 +63,7 @@ from qgis_mcp.helpers import (
     make_project_response,
     make_render_response,
 )
+from qgis_mcp.protocol import allowed_commands
 
 
 def _setup_logging() -> logging.Logger:
@@ -3279,7 +3280,17 @@ async def set_layer_order(ctx: Context, layer_ids: list[str], instance: str | No
 # ---------------------------------------------------------------------------
 
 _tool_mode = os.environ.get("QGIS_MCP_TOOL_MODE", "granular")
+try:
+    _allowed_commands = allowed_commands(os.environ)
+except ValueError as exc:
+    raise SystemExit(str(exc)) from exc
 if _tool_mode == "compound":
+    if _allowed_commands is not None:
+        # A compound tool groups commands, so it cannot be filtered per command.
+        raise SystemExit(
+            "QGIS_MCP_MODE=restricted does not support QGIS_MCP_TOOL_MODE=compound; "
+            "use granular mode."
+        )
     # Compound tools carry no `instance` parameter, so every call would silently
     # go to the implicit instance while multi-instance config suggested
     # otherwise - a wrong-instance write with no error is worse than refusing to
@@ -3302,6 +3313,18 @@ if _tool_mode == "compound":
     mcp._tool_manager._tools.clear()
     register_compound_tools(mcp, _send, _confirm_destructive)
     logger.info(f"Compound tool mode: {len(mcp._tool_manager._tools)} tools registered")
+
+
+if _allowed_commands is not None:
+    # Tools whose command differs from their name; list_qgis_instances sends none.
+    _tool_commands = {"render_map": "render_map_base64", "batch_commands": "batch"}
+    for _name in list(mcp._tool_manager._tools):
+        if (
+            _name != "list_qgis_instances"
+            and _tool_commands.get(_name, _name) not in _allowed_commands
+        ):
+            del mcp._tool_manager._tools[_name]
+    logger.info(f"Restricted mode: {len(mcp._tool_manager._tools)} tools registered")
 
 
 def _strip_schema_titles() -> None:
@@ -3558,6 +3581,7 @@ currently reachable - a name that is not configured is rejected with the valid n
 instances (default: unset = a single instance named "default" from QGIS_MCP_HOST/PORT)
 - QGIS_MCP_TOKEN - optional shared secret; when set, must match the plugin's value (default: unset = no auth)
 - QGIS_MCP_TRANSPORT - "stdio" (default) or "streamable-http"
+- QGIS_MCP_MODE - "restricted" allows only read-only tools; QGIS_MCP_ALLOW / QGIS_MCP_DENY (comma-separated command names) adjust it. Set it in QGIS too (default: unset = everything)
 - QGIS_MCP_TOOL_MODE - "granular" (default, 125 tools) or "compound" (27 grouped tools)
 - QGIS_MCP_LOG_FILE - log file path (default: ~/.local/share/qgis-mcp/server.log)
 - QGIS_MCP_LOG_LEVEL - file log level (default: INFO)

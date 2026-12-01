@@ -233,3 +233,18 @@ def test_an_ipv6_loopback_host_binds(server_module, monkeypatch):
         assert srv.socket.family == socket.AF_INET6
     finally:
         srv.stop()
+
+
+def test_restricted_mode_refuses_before_the_command_runs(server, monkeypatch):
+    called = []
+    monkeypatch.setattr(server, "execute_code", lambda **kw: called.append(kw), raising=False)
+    monkeypatch.setattr(server, "_allowed", frozenset({"ping", "batch"}))
+
+    refused = server._dispatch({"type": "execute_code", "params": {"nope": 1}})
+    assert refused["status"] == "error" and "restricted" in refused["message"]
+    assert "nope" not in refused["message"]  # says nothing about its parameters
+    assert server._dispatch({"type": "ping"})["status"] == "success"
+    # each entry of a batch is checked on its own
+    results = server.batch(commands=[{"type": "ping"}, {"type": "get_layers"}])
+    assert [r["status"] for r in results] == ["success", "error"]
+    assert not called

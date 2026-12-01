@@ -42,14 +42,14 @@ BATCH_BLOCKED_COMMANDS = frozenset(
     }
 )
 
-# Commands left out of the session journal that export_session replays: the
-# read-only ones (a test pins them to the MCP tools' readOnlyHint), plus the
+# The read-only commands (a test pins them to the MCP tools' readOnlyHint). They
+# are left out of the session journal that export_session replays, and they are
+# what restricted mode allows. UNRECORDED_COMMANDS adds the
 # bookkeeping that makes no sense in a replay. `batch` is out because each
 # command in it is journaled on its own; start_processing_job is journaled
 # when the job finishes, as the execute_processing call a replay can wait on.
-UNRECORDED_COMMANDS = frozenset(
+READ_ONLY_COMMANDS = frozenset(
     {
-        # read-only
         "diagnose",
         "evaluate_expression",
         "find_layer",
@@ -93,7 +93,11 @@ UNRECORDED_COMMANDS = frozenset(
         "sample_raster_values",
         "transform_coordinates",
         "validate_expression",
-        # bookkeeping
+    }
+)
+
+UNRECORDED_COMMANDS = READ_ONLY_COMMANDS | frozenset(
+    {
         "batch",
         "cancel_processing_job",
         "create_checkpoint",
@@ -102,6 +106,40 @@ UNRECORDED_COMMANDS = frozenset(
         "start_processing_job",
     }
 )
+
+
+# Restricted mode (QGIS_MCP_MODE=restricted): only the read-only commands plus
+# `batch` (each entry in a batch is checked on its own) are allowed, adjusted by
+# the comma-separated QGIS_MCP_ALLOW / QGIS_MCP_DENY lists. Mirrored in
+# qgis_mcp.protocol, which the MCP server uses to hide the refused tools; a test
+# pins the two copies together.
+def allowed_commands(environ, known=None):
+    """The commands this installation allows, None when no restriction is set.
+
+    Raises ValueError for a mode other than ``restricted``, for ALLOW/DENY
+    without that mode (they would be silently ignored, a false protection) and,
+    when *known* is given, for a name that is not a command (a typo in DENY
+    must not leave the command open).
+    """
+    mode = environ.get("QGIS_MCP_MODE", "").strip().lower()
+    lists = {
+        key: {n.strip() for n in environ.get(key, "").split(",") if n.strip()}
+        for key in ("QGIS_MCP_ALLOW", "QGIS_MCP_DENY")
+    }
+    if mode not in ("", "restricted"):
+        raise ValueError(f"QGIS_MCP_MODE={mode!r} is not supported; use 'restricted' or unset it")
+    if not mode:
+        if lists["QGIS_MCP_ALLOW"] or lists["QGIS_MCP_DENY"]:
+            raise ValueError("QGIS_MCP_ALLOW / QGIS_MCP_DENY need QGIS_MCP_MODE=restricted")
+        return None
+    if known is not None:
+        unknown = sorted((lists["QGIS_MCP_ALLOW"] | lists["QGIS_MCP_DENY"]) - set(known))
+        if unknown:
+            raise ValueError(f"Unknown command(s) in QGIS_MCP_ALLOW / QGIS_MCP_DENY: {unknown}")
+    return frozenset(
+        (READ_ONLY_COMMANDS | {"batch"} | lists["QGIS_MCP_ALLOW"]) - lists["QGIS_MCP_DENY"]
+    )
+
 
 # Errnos meaning "socket buffer full, try again later" rather than a real error.
 _WOULD_BLOCK = frozenset({errno.EAGAIN, errno.EWOULDBLOCK})

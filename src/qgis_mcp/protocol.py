@@ -39,6 +39,90 @@ BATCH_BLOCKED_COMMANDS = frozenset(
 )
 
 
+# Mirrors qgis_mcp_plugin.wire (a test pins the copies together): the MCP server
+# hides the tools restricted mode refuses, the plugin refuses the commands.
+READ_ONLY_COMMANDS = frozenset(
+    {
+        "diagnose",
+        "evaluate_expression",
+        "find_layer",
+        "get_3d_screenshot",
+        "get_active_layer",
+        "get_algorithm_help",
+        "get_bookmarks",
+        "get_canvas_extent",
+        "get_canvas_scale",
+        "get_canvas_screenshot",
+        "get_edit_status",
+        "get_field_statistics",
+        "get_layer_crs",
+        "get_layer_extent",
+        "get_layer_features",
+        "get_layer_labeling",
+        "get_layer_tree",
+        "get_layers",
+        "get_layout_info",
+        "get_map_themes",
+        "get_message_log",
+        "get_plugin_info",
+        "get_processing_job",
+        "get_processing_providers",
+        "get_project_info",
+        "get_project_variables",
+        "get_qgis_info",
+        "get_raster_info",
+        "get_selection",
+        "get_setting",
+        "get_unique_values",
+        "identify_features",
+        "list_checkpoints",
+        "list_connection_tables",
+        "list_connections",
+        "list_layouts",
+        "list_plugins",
+        "list_processing_algorithms",
+        "list_processing_models",
+        "ping",
+        "sample_raster_values",
+        "transform_coordinates",
+        "validate_expression",
+    }
+)
+
+
+# Restricted mode (QGIS_MCP_MODE=restricted): only the read-only commands plus
+# `batch` (each entry in a batch is checked on its own) are allowed, adjusted by
+# the comma-separated QGIS_MCP_ALLOW / QGIS_MCP_DENY lists. Mirrored in
+# qgis_mcp.protocol, which the MCP server uses to hide the refused tools; a test
+# pins the two copies together.
+def allowed_commands(environ, known=None):
+    """The commands this installation allows, None when no restriction is set.
+
+    Raises ValueError for a mode other than ``restricted``, for ALLOW/DENY
+    without that mode (they would be silently ignored, a false protection) and,
+    when *known* is given, for a name that is not a command (a typo in DENY
+    must not leave the command open).
+    """
+    mode = environ.get("QGIS_MCP_MODE", "").strip().lower()
+    lists = {
+        key: {n.strip() for n in environ.get(key, "").split(",") if n.strip()}
+        for key in ("QGIS_MCP_ALLOW", "QGIS_MCP_DENY")
+    }
+    if mode not in ("", "restricted"):
+        raise ValueError(f"QGIS_MCP_MODE={mode!r} is not supported; use 'restricted' or unset it")
+    if not mode:
+        if lists["QGIS_MCP_ALLOW"] or lists["QGIS_MCP_DENY"]:
+            raise ValueError("QGIS_MCP_ALLOW / QGIS_MCP_DENY need QGIS_MCP_MODE=restricted")
+        return None
+    if known is not None:
+        unknown = sorted((lists["QGIS_MCP_ALLOW"] | lists["QGIS_MCP_DENY"]) - set(known))
+        if unknown:
+            raise ValueError(f"Unknown command(s) in QGIS_MCP_ALLOW / QGIS_MCP_DENY: {unknown}")
+    return frozenset(
+        (READ_ONLY_COMMANDS | {"batch"} | lists["QGIS_MCP_ALLOW"]) - lists["QGIS_MCP_DENY"]
+    )
+
+
 class CommandTimeout(ConnectionError):
     """The command reached QGIS but the client gave up waiting for its response.
 

@@ -16,6 +16,7 @@ import pytest
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "src"))
 
+from qgis_mcp import protocol
 from qgis_mcp.client import QgisMCPClient
 from qgis_mcp.protocol import BATCH_BLOCKED_COMMANDS as CLIENT_BLOCKED
 
@@ -201,6 +202,47 @@ def test_overflow_boundary_is_inclusive():
 def test_plugin_and_client_batch_blocklists_match():
     """Both sides must refuse the same commands, or the guard is only advisory."""
     assert BATCH_BLOCKED_COMMANDS == CLIENT_BLOCKED
+
+
+@pytest.mark.parametrize(
+    "env",
+    [
+        {},
+        {"QGIS_MCP_MODE": "restricted"},
+        {"QGIS_MCP_MODE": " Restricted ", "QGIS_MCP_ALLOW": "execute_code, ping"},
+        {"QGIS_MCP_MODE": "restricted", "QGIS_MCP_DENY": "get_layers"},
+        {"QGIS_MCP_MODE": "open"},
+        {"QGIS_MCP_DENY": "ping"},
+    ],
+)
+def test_plugin_and_client_restriction_policies_match(env):
+    """The server hides what the plugin refuses; the two must compute the same set."""
+    assert wire.READ_ONLY_COMMANDS == protocol.READ_ONLY_COMMANDS
+
+    def outcome(fn):
+        try:
+            return fn(env)
+        except ValueError:
+            return "error"
+
+    assert outcome(wire.allowed_commands) == outcome(protocol.allowed_commands)
+
+
+def test_restricted_mode_is_read_only_plus_batch_and_never_silent():
+    allowed = wire.allowed_commands({"QGIS_MCP_MODE": "restricted"})
+    assert allowed == wire.READ_ONLY_COMMANDS | {"batch"}
+    assert "execute_code" not in allowed
+    both = wire.allowed_commands(
+        {"QGIS_MCP_MODE": "restricted", "QGIS_MCP_ALLOW": "add_features", "QGIS_MCP_DENY": "ping"}
+    )
+    assert "add_features" in both and "ping" not in both
+    assert wire.allowed_commands({}) is None
+    with pytest.raises(ValueError):  # a list with no mode would be ignored
+        wire.allowed_commands({"QGIS_MCP_DENY": "execute_code"})
+    with pytest.raises(ValueError):  # a typo must not leave the command open
+        wire.allowed_commands(
+            {"QGIS_MCP_MODE": "restricted", "QGIS_MCP_DENY": "execute_cod"}, known={"execute_code"}
+        )
 
 
 # ---------------------------------------------------------------------------
