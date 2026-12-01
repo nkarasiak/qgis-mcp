@@ -107,6 +107,9 @@ class CanvasHandlers:
                 ms.setTransformContext(QgsProject.instance().transformContext())
             ms.setExtent(canvas.extent())
             ms.setOutputSize(QSize(width, height))
+            # The canvas's settings carry the screen's pixel ratio: on a 2x
+            # display an 800x600 request came back 1600x1200.
+            ms.setDevicePixelRatio(1)
             ms.setBackgroundColor(QColor(255, 255, 255))
             ms.setOutputDpi(96)
 

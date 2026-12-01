@@ -790,3 +790,22 @@ def test_field_calculator_rolls_back_and_drops_its_field_when_commit_fails(
 
     layer.rollBack.assert_called_once()
     dp.deleteAttributes.assert_called_once_with([2])
+
+
+@pytest.mark.parametrize(("version", "uses_metatype"), [(34400, True), (33600, False)])
+def test_field_types_follow_the_qgsfield_constructor_of_the_running_qgis(
+    plugin_handlers, version, uses_metatype
+):
+    # QGIS 3.38 deprecated QgsField(name, QVariant.Type); before it, only that exists.
+    import importlib
+    import sys
+
+    core, qtcore = sys.modules["qgis.core"], sys.modules["qgis.PyQt.QtCore"]
+    compat = sys.modules["qgis_mcp_plugin.compat"]
+    core.Qgis.QGIS_VERSION_INT = version
+    try:
+        importlib.reload(compat)
+        assert (compat.QVAR_STRING is qtcore.QMetaType.Type.QString) is uses_metatype
+    finally:
+        del core.Qgis.QGIS_VERSION_INT
+        importlib.reload(compat)

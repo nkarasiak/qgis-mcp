@@ -279,7 +279,9 @@ class QgisMCPServer(
             self.running = False
             return False
 
-        self.socket = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+        # An IPv6 literal ("::1") cannot be bound by an AF_INET socket.
+        family = socket.AF_INET6 if ":" in str(self.host) else socket.AF_INET
+        self.socket = socket.socket(family, socket.SOCK_STREAM)
         # SO_REUSEADDR does not mean the same thing on both platforms. On Windows
         # it lets a second socket bind a port another socket already holds, so two
         # QGIS windows on one user profile (which share the saved port in

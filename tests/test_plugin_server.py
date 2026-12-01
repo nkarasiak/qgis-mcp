@@ -212,3 +212,24 @@ def test_all_interfaces_bind_needs_a_token(server_module, host, monkeypatch):
 
     assert srv.start() is False
     assert "Refusing to bind" in srv.start_error
+
+
+def _ipv6_loopback():
+    try:
+        with socket.socket(socket.AF_INET6) as probe:
+            probe.bind(("::1", 0))
+        return True
+    except OSError:
+        return False
+
+
+@pytest.mark.skipif(not _ipv6_loopback(), reason="no IPv6 loopback here")
+def test_an_ipv6_loopback_host_binds(server_module, monkeypatch):
+    # "::1" passed the loopback check, then failed to bind on an AF_INET socket.
+    monkeypatch.delenv("QGIS_MCP_TOKEN", raising=False)
+    srv = server_module.QgisMCPServer(host="::1", port=0)
+    try:
+        assert srv.start() is True, srv.start_error
+        assert srv.socket.family == socket.AF_INET6
+    finally:
+        srv.stop()

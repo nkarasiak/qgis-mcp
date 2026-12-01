@@ -559,7 +559,8 @@ def register_compound_tools(mcp: FastMCP, _send, _confirm_destructive):  # noqa:
         description=(
             "Feature selection.\n"
             "Actions: select, get, clear\n"
-            "- select: layer_id (str), expression (str, optional), fids (list[int], optional)\n"
+            "- select: layer_id (str), expression (str, optional), fids (list[int], optional); "
+            "one or the other, not both\n"
             "- get: layer_id (str)\n"
             "- clear: layer_id (str)"
             f"{_PARAMS_NOTE}"

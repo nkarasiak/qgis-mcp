@@ -36,7 +36,7 @@ from qgis.core import (
     QgsVectorSimplifyMethod,
     QgsWkbTypes,
 )
-from qgis.PyQt.QtCore import QIODevice, Qt, QVariant
+from qgis.PyQt.QtCore import QIODevice, QMetaType, Qt, QVariant
 from qgis.PyQt.QtGui import QPainter
 from qgis.PyQt.QtWidgets import QMessageBox, QToolButton
 
@@ -156,15 +156,26 @@ SIMPLIFY_ANTIALIAS = _enum(
     (QgsVectorSimplifyMethod, "AntialiasingSimplification"),
 )
 
-# ── QVariant type enums ──────────────────────────────────────────────
-# PyQt6/QGIS4 expose the unscoped spelling (e.g. QVariant dot String); PyQt5
-# also has the scoped enum-class form. Prefer the unscoped spelling first.
-QVAR_STRING = _enum((QVariant, "String"), (QVariant, "Type.String"))
-QVAR_INT = _enum((QVariant, "Int"), (QVariant, "Type.Int"))
-QVAR_DOUBLE = _enum((QVariant, "Double"), (QVariant, "Type.Double"))
-QVAR_BOOL = _enum((QVariant, "Bool"), (QVariant, "Type.Bool"))
-QVAR_DATE = _enum((QVariant, "Date"), (QVariant, "Type.Date"))
-QVAR_DATETIME = _enum((QVariant, "DateTime"), (QVariant, "Type.DateTime"))
+# ── Field type enums (QgsField's type argument) ──────────────────────
+# QGIS 3.38 moved QgsField to QMetaType.Type and deprecated the QVariant.Type
+# constructor; before 3.38 only the QVariant form exists.
+_version = getattr(Qgis, "QGIS_VERSION_INT", 0)
+if isinstance(_version, int) and _version >= 33800:
+    QVAR_STRING = _enum((QMetaType, "Type.QString"), (QMetaType, "QString"))
+    QVAR_INT = _enum((QMetaType, "Type.Int"), (QMetaType, "Int"))
+    QVAR_DOUBLE = _enum((QMetaType, "Type.Double"), (QMetaType, "Double"))
+    QVAR_BOOL = _enum((QMetaType, "Type.Bool"), (QMetaType, "Bool"))
+    QVAR_DATE = _enum((QMetaType, "Type.QDate"), (QMetaType, "QDate"))
+    QVAR_DATETIME = _enum((QMetaType, "Type.QDateTime"), (QMetaType, "QDateTime"))
+else:
+    # PyQt6 exposes the unscoped spelling (e.g. QVariant dot String); PyQt5
+    # also has the scoped enum-class form. Prefer the unscoped spelling first.
+    QVAR_STRING = _enum((QVariant, "String"), (QVariant, "Type.String"))
+    QVAR_INT = _enum((QVariant, "Int"), (QVariant, "Type.Int"))
+    QVAR_DOUBLE = _enum((QVariant, "Double"), (QVariant, "Type.Double"))
+    QVAR_BOOL = _enum((QVariant, "Bool"), (QVariant, "Type.Bool"))
+    QVAR_DATE = _enum((QVariant, "Date"), (QVariant, "Type.Date"))
+    QVAR_DATETIME = _enum((QVariant, "DateTime"), (QVariant, "Type.DateTime"))
 
 # ── WKB / geometry types used directly in plugin handlers ────────────
 WKB_NO_GEOMETRY = _enum(

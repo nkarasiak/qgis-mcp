@@ -126,7 +126,8 @@ def parse_instances(spec: str, default_host: str = DEFAULT_HOST) -> dict[str, tu
     """Parse a ``QGIS_MCP_INSTANCES`` string into ``{name: (host, port)}``.
 
     Format: comma-separated ``name=port`` or ``name=host:port`` entries, e.g.
-    ``default=9876,b=9877`` or ``lab=192.168.1.5:9876``. Instance names match
+    ``default=9876,b=9877`` or ``lab=192.168.1.5:9876``; an IPv6 host goes in
+    brackets, ``v6=[::1]:9876``. Instance names match
     ``[A-Za-z0-9_-]+``. Entries without a host use *default_host* (which the
     caller takes from ``QGIS_MCP_HOST``). Insertion order is preserved.
     """
@@ -151,7 +152,7 @@ def parse_instances(spec: str, default_host: str = DEFAULT_HOST) -> dict[str, tu
             raise ValueError(f"QGIS_MCP_INSTANCES has a duplicate instance name: {name!r}")
         if ":" in target:
             host, _, port_raw = target.rpartition(":")
-            host = host.strip() or default_host
+            host = host.strip().removeprefix("[").removesuffix("]") or default_host
         else:
             host, port_raw = default_host, target
         port = _parse_port(port_raw.strip(), f"QGIS_MCP_INSTANCES port for {name!r}")
@@ -1132,7 +1133,8 @@ async def delete_features(
     title="Update Feature Geometry",
     annotations=ToolAnnotations(destructiveHint=True),
     description="Replace feature geometries. updates: [{fid: 1, geometry_wkt: 'POINT(1 2)'}]. "
-    "WKT must be in the layer's CRS. Inside an edit session the change is undoable; "
+    "WKT must be in the layer's CRS. A geometry type the layer cannot hold is refused. "
+    "Inside an edit session the change is undoable; "
     "otherwise it is written straight to the data source.",
 )
 async def update_feature_geometry(
@@ -1220,7 +1222,8 @@ async def redo_edits(
 @mcp.tool(
     title="Select Features",
     annotations=ToolAnnotations(idempotentHint=True),
-    description="Select features in a layer by expression or feature IDs.",
+    description="Select features in a layer by expression or feature IDs (one or the other, "
+    "not both).",
 )
 async def select_features(
     ctx: Context,
@@ -2791,7 +2794,9 @@ async def add_table_join(
 
 @mcp.tool(
     title="Add Field",
-    description="Add a new field to a vector layer. field_type: 'string', 'int', 'double', 'bool', 'date', 'datetime'.",
+    description="Add a new field to a vector layer. field_type: 'string', 'int', 'double', "
+    "'bool', 'date', 'datetime'. Inside an edit session the change is buffered (undoable, "
+    "discarded by rollback); otherwise it is written straight to the data source.",
 )
 async def add_field(
     ctx: Context,
@@ -2817,7 +2822,8 @@ async def add_field(
 @mcp.tool(
     title="Delete Field",
     annotations=ToolAnnotations(destructiveHint=True),
-    description="Delete a field from a vector layer.",
+    description="Delete a field from a vector layer. Inside an edit session the change is "
+    "buffered (undoable, discarded by rollback).",
 )
 async def delete_field(
     ctx: Context,
@@ -2834,7 +2840,8 @@ async def delete_field(
 
 @mcp.tool(
     title="Rename Field",
-    description="Rename a field in a vector layer.",
+    description="Rename a field in a vector layer. Inside an edit session the change is "
+    "buffered (undoable, discarded by rollback).",
 )
 async def rename_field(
     ctx: Context,

@@ -55,7 +55,9 @@ class QgisMCPClient:
 
     def connect(self, timeout=_CONNECT_TIMEOUT):
         try:
-            self.socket = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+            # An IPv6 literal ("::1") cannot be reached from an AF_INET socket.
+            family = socket.AF_INET6 if ":" in self.host else socket.AF_INET
+            self.socket = socket.socket(family, socket.SOCK_STREAM)
             # Disable Nagle's algorithm: send small packets immediately instead
             # of waiting up to 40ms to coalesce. Our request payloads are small
             # (typically <1KB) and we always want them sent without delay.

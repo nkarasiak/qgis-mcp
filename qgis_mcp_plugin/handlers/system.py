@@ -1,5 +1,6 @@
 """Handlers for QGIS itself: health, versions, message log, plugins, settings."""
 
+import ast
 import contextlib
 import io
 import os
@@ -42,6 +43,48 @@ class _CodeDeadline(BaseException):
     """
 
 
+_RERAISE = "__qgis_mcp_reraise_deadline__"
+
+
+def _reraise_deadline(exc):
+    """Called first in every script handler that could catch the deadline."""
+    if isinstance(exc, _CodeDeadline):
+        raise exc
+
+
+class _ReraiseDeadline(ast.NodeTransformer):
+    """Make a script's bare ``except:`` / ``except BaseException`` re-raise the deadline.
+
+    Python unsets a trace function that raised, so a deadline the script catches
+    never fires again and a loop after it would freeze QGIS.
+    """
+
+    @staticmethod
+    def _catches_base(node):
+        if node is None:
+            return True
+        names = node.elts if isinstance(node, ast.Tuple) else [node]
+        return any(isinstance(n, ast.Name) and n.id == "BaseException" for n in names)
+
+    def visit_ExceptHandler(self, node):
+        self.generic_visit(node)
+        if not self._catches_base(node.type):
+            return node
+        if node.type is None:
+            node.type = ast.copy_location(ast.Name(id="BaseException", ctx=ast.Load()), node)
+        if node.name is None:
+            node.name = "__qgis_mcp_exc__"
+        call = ast.Expr(
+            ast.Call(
+                func=ast.Name(id=_RERAISE, ctx=ast.Load()),
+                args=[ast.Name(id=node.name, ctx=ast.Load())],
+                keywords=[],
+            )
+        )
+        node.body.insert(0, ast.copy_location(call, node))
+        return node
+
+
 class SystemHandlers:
     """QGIS health, versions, message log, plugin list and settings."""
 
@@ -67,9 +110,11 @@ class SystemHandlers:
             # that finishes late has finished, and saying it was cancelled would
             # send the caller looking for work that was actually done.
             if event in ("call", "line") and time.monotonic() >= deadline:
+                trace.fired = True
                 raise _CodeDeadline
             return trace if frame.f_code.co_filename == self._CODE_FILENAME else None
 
+        trace.fired = False
         return trace
 
     @command
@@ -197,14 +242,21 @@ class SystemHandlers:
                 "QgsVectorLayer": QgsVectorLayer,
                 "QgsRasterLayer": QgsRasterLayer,
                 "QgsCoordinateReferenceSystem": QgsCoordinateReferenceSystem,
+                _RERAISE: _reraise_deadline,
             }
 
-            compiled = compile(code, self._CODE_FILENAME, "exec")
-            sys.settrace(self._deadline_tracer(started + budget))
+            tree = _ReraiseDeadline().visit(ast.parse(code, self._CODE_FILENAME))
+            compiled = compile(ast.fix_missing_locations(tree), self._CODE_FILENAME, "exec")
+            tracer = self._deadline_tracer(started + budget)
+            sys.settrace(tracer)
             try:
                 exec(compiled, namespace)  # nosec B102 - intentional: MCP execute_code tool
             finally:
                 sys.settrace(previous_trace)
+            if tracer.fired:
+                # Swallowed anyway (contextlib.suppress(BaseException), a return
+                # in finally): it finished, but past the deadline, untimed.
+                raise _CodeDeadline
             return output(executed=True)
         except _CodeDeadline:
             return output(

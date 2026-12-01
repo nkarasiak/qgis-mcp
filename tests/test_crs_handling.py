@@ -1,5 +1,6 @@
 """CRS edge cases in the canvas/transform handlers: invalid CRSs and the antimeridian."""
 
+import contextlib
 from unittest.mock import MagicMock
 
 import pytest
@@ -277,3 +278,13 @@ def test_sample_a_point_the_raster_crs_cannot_express_is_skipped(
         "transform_failed": True,
     }
     assert second["value"] == 6.0
+
+
+def test_render_ignores_the_screens_pixel_ratio(canvas, plugin_handlers):
+    # The canvas settings carry the display's ratio: on a 2x screen an 800x600
+    # request rendered 1600x1200 (checked against QGIS 3.44 headless).
+    settings = plugin_handlers.canvas.QgsMapSettings.return_value
+    settings.setDevicePixelRatio.reset_mock()
+    with contextlib.suppress(Exception):
+        canvas.render_map_base64(width=400, height=300)
+    settings.setDevicePixelRatio.assert_called_once_with(1)

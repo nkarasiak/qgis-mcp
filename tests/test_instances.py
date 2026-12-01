@@ -555,3 +555,22 @@ def test_plugin_env_port_rejects_what_the_spin_box_cannot_hold(plugin_handlers, 
     monkeypatch.setenv("QGIS_MCP_PORT", value)
     with pytest.raises(ValueError, match="QGIS_MCP_PORT"):
         env_port()
+
+
+def test_parse_instances_takes_a_bracketed_ipv6_host():
+    assert srv.parse_instances("v6=[::1]:9877") == {"v6": ("::1", 9877)}
+
+
+def test_client_connects_to_an_ipv6_host():
+    try:
+        listener = socket.socket(socket.AF_INET6)
+        listener.bind(("::1", 0))
+    except OSError:
+        pytest.skip("no IPv6 loopback here")
+    listener.listen(1)
+    try:
+        client = QgisMCPClient("::1", listener.getsockname()[1])
+        assert client.connect(timeout=1), client.last_error
+        client.disconnect()
+    finally:
+        listener.close()

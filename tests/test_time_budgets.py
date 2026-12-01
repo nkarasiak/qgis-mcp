@@ -83,6 +83,34 @@ def test_execute_code_deadline_survives_a_script_catching_exception(system):
     assert result["stdout"] == ""
 
 
+@pytest.mark.parametrize(
+    "handler", ["except:", "except BaseException:", "except (ValueError, BaseException) as e:"]
+)
+def test_execute_code_deadline_survives_a_handler_catching_base_exception(system, handler):
+    code = (
+        f"try:\n    while True:\n        pass\n{handler}\n    print('swallowed')\n"
+        "while True:\n    pass\n"
+    )
+    result = system.execute_code(code, timeout=0.1)
+    assert result["timed_out"] is True
+    assert result["stdout"] == ""
+
+
+def test_execute_code_bare_except_still_catches_ordinary_errors(system):
+    result = system.execute_code("try:\n    1 / 0\nexcept:\n    print('caught')\n")
+    assert result["executed"] is True
+    assert result["stdout"] == "caught\n"
+
+
+def test_execute_code_reports_a_deadline_it_could_not_stop_as_timed_out(system):
+    code = (
+        "import contextlib, time\nwith contextlib.suppress(BaseException):\n"
+        "    while True:\n        pass\nprint('after')\n"
+    )
+    result = system.execute_code(code, timeout=0.1)
+    assert result["timed_out"] is True
+
+
 @pytest.mark.parametrize("code", ["import sys\nsys.exit(3)\n", "raise SystemExit\n"])
 def test_execute_code_exit_is_reported_not_raised(system, code):
     """Escaping the dispatch timer's slot, SystemExit terminates QGIS itself."""
