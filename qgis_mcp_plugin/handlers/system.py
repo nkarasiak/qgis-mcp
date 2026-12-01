@@ -36,7 +36,7 @@ from qgis.utils import (
 )
 
 from ..compat import MSG_INFO
-from ..constants import plugin_version
+from ..constants import PLUGIN_PACKAGE, plugin_version
 from ..errors import CommandError
 from ..registry import command
 
@@ -370,7 +370,7 @@ class SystemHandlers:
 
     @command
     def reload_plugin(self, plugin_name, **kwargs):
-        if plugin_name == "qgis_mcp_plugin":
+        if plugin_name == PLUGIN_PACKAGE:
             raise CommandError("Cannot reload MCP plugin (would break the connection)")
         if plugin_name not in active_plugins:
             raise CommandError(f"Plugin not active: {plugin_name}")

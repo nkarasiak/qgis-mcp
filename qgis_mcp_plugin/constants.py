@@ -41,6 +41,12 @@ def env_port():
 # subpackage (``handlers/``) still resolves them correctly.
 PLUGIN_DIR = os.path.dirname(os.path.abspath(__file__))
 
+# The name QGIS loaded the plugin under: its key in qgis.utils.plugins and
+# active_plugins. QGIS imports a plugin as a top-level package named after its
+# folder, which is "qgis_mcp_plugin" for the release zip and install.py, but a
+# copy unpacked or linked under another folder name runs under that name.
+PLUGIN_PACKAGE = __package__ or __name__.rpartition(".")[0]
+
 # QgsSettings key prefix for every setting the plugin persists.
 SETTINGS_PREFIX = "qgis_mcp"
 

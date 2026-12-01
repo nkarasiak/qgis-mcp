@@ -9,6 +9,7 @@ from typing import ClassVar
 from qgis.core import QgsFeatureRequest, QgsMessageLog, QgsProject
 
 from ..compat import LAYER_VECTOR, MSG_INFO
+from ..constants import PLUGIN_PACKAGE
 from ..errors import CommandError
 from ..registry import command
 
@@ -26,7 +27,7 @@ the first command that fails.
 from qgis.core import QgsProject
 from qgis.utils import plugins
 
-_server = plugins["qgis_mcp_plugin"].server
+_server = plugins["{plugin}"].server
 if _server is None:
     raise RuntimeError("Start the QGIS MCP server first (Plugins > QGIS MCP)")
 
@@ -238,7 +239,9 @@ class SessionHandlers:
         Every client connected to this QGIS shares one journal.
         """
         entries = list(self._journal)
-        script = _SCRIPT_HEADER.format(created=time.strftime("%Y-%m-%d %H:%M"))
+        script = _SCRIPT_HEADER.format(
+            created=time.strftime("%Y-%m-%d %H:%M"), plugin=PLUGIN_PACKAGE
+        )
         script += "".join(f"{_replay_line(entry)}\n" for entry in entries)
         response = {"command_count": len(entries)}
         if self._journal_truncated:
