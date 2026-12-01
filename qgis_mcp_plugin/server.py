@@ -53,6 +53,7 @@ from .wire import (
     BATCH_BLOCKED_COMMANDS,
     HEADER_STRUCT,
     MAX_MESSAGE_SIZE,
+    MAX_OUTBOUND_BYTES,
     RECV_CHUNK_SIZE,
     UNRECORDED_COMMANDS,
     OutboundBuffer,
@@ -399,6 +400,23 @@ class QgisMCPServer(
                 }
             )
         resp_bytes = payload.encode("utf-8")
+        if len(resp_bytes) + HEADER_STRUCT.size > MAX_OUTBOUND_BYTES:
+            # Could never be queued: OutboundOverflow would drop the connection
+            # with no answer, and a client seeing only a closed socket may send
+            # the command again. Answer with why instead.
+            QgsMessageLog.logMessage(
+                f"Response too large: {len(resp_bytes)} bytes", self.LOG_TAG, MSG_WARNING
+            )
+            resp_bytes = json.dumps(
+                {
+                    "status": "error",
+                    "message": (
+                        f"Response too large: {len(resp_bytes)} bytes; the limit is "
+                        f"{MAX_OUTBOUND_BYTES}. Ask for less (a smaller limit, page, "
+                        "extent or image size)."
+                    ),
+                }
+            ).encode("utf-8")
         buf = self.outbound.setdefault(client_sock, OutboundBuffer())
         buf.append(frame(resp_bytes))
         if buf.flush(client_sock):
@@ -470,7 +488,9 @@ class QgisMCPServer(
                     client_sock, "Too many authentication failures", MSG_WARNING
                 )
                 return False
-        else:
+        elif isinstance(request, dict):
+            # Only a command that reached the token check passed it; a non-object
+            # frame is refused before auth and must not wipe the count.
             self._auth_failures.pop(client_sock, None)
         self._send_response(client_sock, response)
         return True
@@ -667,28 +687,35 @@ class QgisMCPServer(
                 return {"status": "success", "result": result}
             except CommandError as e:
                 # Expected failure the caller can act on - message only, no
-                # traceback: it would bury real defects in log noise.
-                QgsMessageLog.logMessage(f"Error in {cmd_type}: {e!s}", self.LOG_TAG, MSG_WARNING)
-                return {"status": "error", "message": str(e)}
+                # traceback: it would bury real defects in log noise. QGIS
+                # quotes a failing connection's uri, password included, in its
+                # errors, so every message is redacted before it leaves.
+                message = self._redact_uri(str(e))
+                QgsMessageLog.logMessage(
+                    f"Error in {cmd_type}: {message}", self.LOG_TAG, MSG_WARNING
+                )
+                return {"status": "error", "message": message}
             except Exception as e:
                 # Anything else is a plugin defect (TypeError from a signature
                 # mismatch, AttributeError from a renamed PyQGIS method, ...).
                 # The message alone is useless for those, so log the traceback
                 # and flag the response so a client can tell them apart.
                 QgsMessageLog.logMessage(
-                    f"Unhandled error in {cmd_type}: {e!r}\n{traceback.format_exc()}",
+                    self._redact_uri(
+                        f"Unhandled error in {cmd_type}: {e!r}\n{traceback.format_exc()}"
+                    ),
                     self.LOG_TAG,
                     MSG_CRITICAL,
                 )
-                return {"status": "error", "message": str(e), "internal": True}
+                return {"status": "error", "message": self._redact_uri(str(e)), "internal": True}
 
         except Exception as e:
             QgsMessageLog.logMessage(
-                f"Error executing command: {e!r}\n{traceback.format_exc()}",
+                self._redact_uri(f"Error executing command: {e!r}\n{traceback.format_exc()}"),
                 self.LOG_TAG,
                 MSG_CRITICAL,
             )
-            return {"status": "error", "message": str(e), "internal": True}
+            return {"status": "error", "message": self._redact_uri(str(e)), "internal": True}
 
     def _record(self, cmd_type, params, creates=()):
         """Journal a command that succeeded, for export_session to replay.
@@ -732,6 +759,11 @@ class QgisMCPServer(
                 results.append({"status": "error", "message": "Batch entry must be an object"})
                 continue
             cmd_type = cmd.get("type")
+            if not isinstance(cmd_type, str):
+                # An unhashable type would raise in the set lookup below and
+                # fail the whole batch after earlier entries already ran.
+                results.append({"status": "error", "message": f"Unknown command type: {cmd_type}"})
+                continue
             if cmd_type in BATCH_BLOCKED_COMMANDS:
                 QgsMessageLog.logMessage(
                     f"Refused {cmd_type!r} inside batch", self.LOG_TAG, MSG_WARNING

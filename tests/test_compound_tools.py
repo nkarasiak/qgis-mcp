@@ -289,3 +289,74 @@ async def test_compound_accepts_every_documented_param():
             checked += send.called
     assert refused == []
     assert checked > 100, "most actions must reach _send, or this test checks nothing"
+
+
+def _hint(tool, camel, snake):
+    """A ToolAnnotations hint on mcp 1.x (camelCase) or 2.x (snake_case)."""
+    annotations = tool.annotations
+    if annotations is None:
+        return None
+    return (
+        getattr(annotations, camel, None)
+        if hasattr(annotations, camel)
+        else getattr(annotations, snake, None)
+    )
+
+
+@pytest.mark.asyncio
+async def test_compound_mutating_groups_are_not_hinted_read_only_or_idempotent():
+    """canvas set_extent/set_scale and query sql as_layer change the project; render's
+    create_layout/add_* add an item per call. A client auto-approving read-only tools ran them."""
+    mcp = FastMCP("compound-annotations-test")
+    register_compound_tools(
+        mcp, _send=AsyncMock(return_value={}), _confirm_destructive=AsyncMock(return_value=True)
+    )
+    tools = {tool.name: tool for tool in await mcp.list_tools()}
+    for name in ("canvas", "query"):
+        assert not _hint(tools[name], "readOnlyHint", "read_only_hint"), name
+    assert not _hint(tools["render"], "idempotentHint", "idempotent_hint")
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "tool, arguments, message",
+    [
+        (
+            "features",
+            {"action": "get", "params": {"layer_id": "l", "limit": "abc"}},
+            "'limit' must be an integer",
+        ),
+        (
+            "code",
+            {"action": "execute", "params": {"code": "x", "timeout": "abc"}},
+            "'timeout' must be an integer",
+        ),
+        (
+            "batch",
+            {"action": "execute", "params": {"commands": ["ping"]}},
+            "commands must be a list of",
+        ),
+    ],
+)
+async def test_compound_bad_param_types_are_named_tool_errors(tool, arguments, message):
+    """Granular tools get pydantic's type check; compound ones raised a bare
+    TypeError/ValueError, which mcp >= 2.1 masks to "Error executing tool"."""
+    send = AsyncMock(return_value={"executed": True})
+    mcp = FastMCP("compound-types-test")
+    register_compound_tools(mcp, _send=send, _confirm_destructive=AsyncMock(return_value=True))
+    async with connect(mcp) as client:
+        result = await client.call_tool(tool, arguments)
+    assert result.isError if hasattr(result, "isError") else result.is_error
+    assert message in result.content[0].text
+    send.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+async def test_compound_numeric_strings_are_coerced_like_granular_mode():
+    send = AsyncMock(return_value={"features": []})
+    mcp = FastMCP("compound-coerce-test")
+    register_compound_tools(mcp, _send=send, _confirm_destructive=AsyncMock(return_value=True))
+    await mcp._tool_manager.get_tool("features").fn(
+        ctx=None, action="get", params={"layer_id": "l", "limit": "20"}
+    )
+    assert send.call_args[0][1]["limit"] == 20

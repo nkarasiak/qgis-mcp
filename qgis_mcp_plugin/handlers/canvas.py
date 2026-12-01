@@ -9,6 +9,7 @@ import tempfile
 from qgis.core import (
     QgsCoordinateReferenceSystem,
     QgsCoordinateTransform,
+    QgsCsException,
     QgsLayoutExporter,
     QgsLayoutPoint,
     QgsLayoutSize,
@@ -61,8 +62,13 @@ class CanvasHandlers:
                 raise CommandError(f"Invalid CRS: {crs}")
             if src_crs != dst_crs:
                 transform = QgsCoordinateTransform(src_crs, dst_crs, QgsProject.instance())
-                crossing = transform.transformBoundingBox(rect, handle180Crossover=True)
-                rect = transform.transformBoundingBox(rect)
+                try:
+                    crossing = transform.transformBoundingBox(rect, handle180Crossover=True)
+                    rect = transform.transformBoundingBox(rect)
+                except QgsCsException as e:
+                    raise CommandError(
+                        f"Cannot transform the box to {dst_crs.authid()}: {e}"
+                    ) from e
                 if crossing.xMinimum() > crossing.xMaximum():
                     # One canvas extent cannot wrap; it spans the long way round.
                     response["warning"] = (
@@ -294,6 +300,15 @@ class CanvasHandlers:
             raise CommandError(f"Invalid target CRS: {target_crs}")
 
         xform = QgsCoordinateTransform(src, dst, QgsProject.instance())
+        try:
+            return self._transform_coordinates(xform, source_crs, target_crs, point, points, bbox)
+        except QgsCsException as e:
+            # A coordinate outside what the CRS can express is the caller's input,
+            # not a plugin defect.
+            raise CommandError(f"Cannot transform to {target_crs}: {e}") from e
+
+    @staticmethod
+    def _transform_coordinates(xform, source_crs, target_crs, point, points, bbox):
         result = {"source_crs": source_crs, "target_crs": target_crs}
 
         if point:

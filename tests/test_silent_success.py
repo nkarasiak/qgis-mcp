@@ -5,6 +5,7 @@ None), and the handler used to drop it and answer ``ok: True``.
 """
 
 import json
+import sys
 from unittest.mock import MagicMock
 
 import pytest
@@ -241,6 +242,7 @@ def test_layout_export_failure_carries_exporter_message(
 
 
 def test_provider_write_failure_carries_the_providers_own_error(server, vector, CommandError):
+    vector.isEditable.return_value = False  # the provider path
     dp = vector.dataProvider.return_value
     dp.addAttributes.return_value = False
     dp.hasErrors.return_value = True
@@ -406,3 +408,28 @@ def test_bookmark_that_qgis_refuses_is_reported(server, project, plugin_handlers
 
     with pytest.raises(plugin_handlers.base.CommandError, match="did not add bookmark"):
         server.add_bookmark("site", 0, 0, 1, 1)
+
+
+def test_atlas_reconfigured_without_filter_or_sort_drops_them(server, project, vector):
+    """A second call without a filter kept the first call's, and count reflected it."""
+    atlas = project.layoutManager.return_value.layoutByName.return_value.atlas.return_value
+    atlas.setFilterExpression.return_value = (True, "")
+    server.configure_atlas("L", "lid", filter_expression='"a" = 1', sort_expression='"a"')
+
+    server.configure_atlas("L", "lid")
+
+    assert atlas.setFilterFeatures.call_args_list[-1].args == (False,)
+    assert atlas.setSortFeatures.call_args_list[-1].args == (False,)
+
+
+def test_scalebar_takes_the_requested_size(server, project, plugin_handlers, monkeypatch):
+    """width and height were accepted and ignored."""
+    size = MagicMock(side_effect=lambda w, h: (w, h))
+    monkeypatch.setattr(plugin_handlers.layout, "QgsLayoutSize", size)
+    monkeypatch.setattr(plugin_handlers.layout, "QgsLayoutItemMap", type("Map", (), {}))
+    bar_cls = MagicMock()
+    monkeypatch.setattr(sys.modules["qgis.core"], "QgsLayoutItemScaleBar", bar_cls)
+
+    server.add_layout_scalebar("L", width=80, height=20)
+
+    bar_cls.return_value.attemptResize.assert_called_once_with((80, 20))

@@ -142,6 +142,105 @@ def test_restoring_a_checkpoint_rewinds_the_journal(server):
     server.stop()
 
 
+def test_restoring_an_older_then_a_newer_checkpoint_keeps_the_newer_journal(server):
+    server.iface = MagicMock()
+    server._record("set_project_variable", {"key": "a", "value": 1})
+    older = server.create_checkpoint()
+    server._record("set_project_variable", {"key": "b", "value": 2})
+    newer = server.create_checkpoint()
+
+    server.restore_checkpoint(older["id"])
+    server.restore_checkpoint(newer["id"])
+
+    assert [e["params"]["key"] for e in server._journal] == ["a", "b"]
+    server.stop()
+
+
+def test_a_cleared_journal_stays_cleared_through_a_restore(server):
+    server.iface = MagicMock()
+    server._record("set_project_variable", {"key": "a", "value": 1})
+    checkpoint = server.create_checkpoint()
+    server.export_session(clear=True)
+
+    server.restore_checkpoint(checkpoint["id"])
+
+    assert list(server._journal) == []
+    server.stop()
+
+
+def _project_at(plugin_handlers, monkeypatch, file_name, layers=None):
+    project = MagicMock()
+    project.fileName.return_value = file_name
+    project.isDirty.return_value = False
+    project.mapLayers.return_value = layers or {}
+    for module in (plugin_handlers.session, plugin_handlers.project):
+        monkeypatch.setattr(module.QgsProject, "instance", lambda: project)
+    return project
+
+
+def test_a_failed_restore_keeps_the_project_file_name(server, plugin_handlers, monkeypatch):
+    server.iface = MagicMock()
+    project = _project_at(plugin_handlers, monkeypatch, "/work/city.qgz")
+    checkpoint = server.create_checkpoint()
+    monkeypatch.setattr(server, "_read_project", lambda path: (False, []))
+    project.setFileName.reset_mock()
+
+    with pytest.raises(plugin_handlers.session.CommandError):
+        server.restore_checkpoint(checkpoint["id"])
+
+    project.setFileName.assert_called_with("/work/city.qgz")
+    server.stop()
+
+
+def test_a_failed_load_keeps_the_project_file_name(server, plugin_handlers, monkeypatch):
+    server.iface = MagicMock()
+    project = _project_at(plugin_handlers, monkeypatch, "/work/city.qgz")
+    monkeypatch.setattr(server, "_read_project", lambda path: (False, []))
+
+    with pytest.raises(plugin_handlers.project.CommandError):
+        server.load_project("/typo/x.qgs")
+
+    project.setFileName.assert_called_with("/work/city.qgz")
+
+
+def test_a_checkpoint_copies_the_features_a_filter_hides(server, plugin_handlers, monkeypatch):
+    layer = MagicMock()
+    layer.type.return_value = plugin_handlers.session.LAYER_VECTOR
+    layer.providerType.return_value = "memory"
+    filters = ['"a" < 2']
+    layer.subsetString.side_effect = lambda: filters[-1]
+    layer.setSubsetString.side_effect = filters.append
+    seen = []
+    layer.materialize.side_effect = lambda request: seen.append(filters[-1])
+    _project_at(plugin_handlers, monkeypatch, "", {"m": layer})
+
+    server.create_checkpoint()
+
+    assert seen == [""], "materialized with the filter cleared"
+    assert filters[-1] == '"a" < 2', "and the filter put back"
+    server.stop()
+
+
+def test_a_restored_memory_layer_gets_its_filter_back(server, plugin_handlers, monkeypatch):
+    # The project file keeps neither a memory layer's features nor its filter.
+    server.iface = MagicMock()
+    layer = MagicMock()
+    layer.id.return_value = "m"
+    layer.type.return_value = plugin_handlers.session.LAYER_VECTOR
+    layer.providerType.return_value = "memory"
+    layer.subsetString.return_value = '"a" < 2'
+    project = _project_at(plugin_handlers, monkeypatch, "", {"m": layer})
+    project.mapLayer.return_value = layer
+    checkpoint = server.create_checkpoint()
+    monkeypatch.setattr(server, "_read_project", lambda path: (True, []))
+    layer.setSubsetString.reset_mock()
+
+    server.restore_checkpoint(checkpoint["id"])
+
+    layer.setSubsetString.assert_called_once_with('"a" < 2')
+    server.stop()
+
+
 def test_checkpoint_leaves_the_project_file_name_alone(server, plugin_handlers, monkeypatch):
     project = MagicMock()
     project.fileName.return_value = "/work/city.qgz"

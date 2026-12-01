@@ -199,3 +199,69 @@ def test_table_layer_uri_names_the_geometry_column(handlers, qgis, params, geome
     handlers.QgsVectorLayer.assert_called_once_with(
         qgis.uri.uri.return_value, "regions", "postgres"
     )
+
+
+class _ConnectionRefused(Exception):
+    """Stand-in for QgsProviderConnectionException (the stub's is not an exception class)."""
+
+
+@pytest.fixture
+def saved_connection(handlers, qgis, monkeypatch):
+    """A saved connection whose every database call records the QgsCredentials instance."""
+    monkeypatch.setattr(handlers, "QgsProviderConnectionException", _ConnectionRefused)
+    seen = []
+
+    def record(result=None):
+        def call(*_args, **_kwargs):
+            seen.append(handlers.QgsCredentials.instance())
+            return result
+
+        return call
+
+    conn = MagicMock()
+    conn.providerKey.return_value = "postgres"
+    conn.capabilities.return_value = -1  # every capability bit set
+    conn.schemas.side_effect = record([])
+    conn.tables.side_effect = record([])
+    conn.tableExists.side_effect = record(False)
+    conn.table.side_effect = record(MagicMock())
+    result = MagicMock()
+    result.hasNextRow.return_value = False
+    result.columns.return_value = []
+    conn.execSql.side_effect = record(result)
+    conn.createSqlVectorLayer.side_effect = record(MagicMock())
+    qgis.server._connection = lambda *_: conn
+    monkeypatch.setattr(handlers, "QgsVectorLayer", MagicMock(side_effect=record(MagicMock())))
+    monkeypatch.setattr(handlers.QgsVectorLayerExporter, "exportLayer", record((0, "")))
+    monkeypatch.setattr(handlers, "EXPORT_SUCCESS", 0)
+    monkeypatch.setattr(qgis.server, "_get_vector_layer", lambda _id: MagicMock(), raising=False)
+    monkeypatch.setattr(qgis.server, "_get_layer_type", lambda _layer: "vector", raising=False)
+    return conn, seen
+
+
+@pytest.mark.parametrize(
+    ("command", "params"),
+    [
+        ("list_connection_tables", {"schema": "public"}),
+        ("execute_connection_sql", {"sql": "SELECT 1"}),
+        ("add_layer_from_connection", {"table": "roads"}),
+        ("add_layer_from_connection", {"sql": "SELECT 1"}),
+        ("import_layer_to_connection", {"layer_id": "l1", "table": "roads"}),
+    ],
+)
+def test_saved_connections_never_open_the_credentials_dialog(
+    handlers, qgis, saved_connection, command, params
+):
+    """#37 again: a stale saved password made libpq refuse, and QGIS opened a modal prompt."""
+    _, seen = saved_connection
+    getattr(qgis.server, command)(provider="postgres", connection="c", **params)
+    assert seen, "the handler made no database call"
+    assert all(isinstance(instance, handlers._QuietCredentials) for instance in seen)
+    assert handlers.QgsCredentials.instance() == "gui-dialog"
+
+
+def test_listing_tables_of_an_unreachable_database_is_a_command_error(qgis, saved_connection):
+    conn, _ = saved_connection
+    conn.tables.side_effect = _ConnectionRefused("Connection failed")
+    with pytest.raises(qgis.error, match="Connection failed"):
+        qgis.server.list_connection_tables(provider="postgres", connection="c", schema="public")

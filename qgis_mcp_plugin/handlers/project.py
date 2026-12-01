@@ -65,6 +65,7 @@ class ProjectHandlers:
     @command
     def load_project(self, path, **kwargs):
         project = QgsProject.instance()
+        file_name = project.fileName()
         ok, unavailable = self._read_project(path)
         if ok:
             self.iface.mapCanvas().refresh()
@@ -74,7 +75,11 @@ class ProjectHandlers:
                 response["unavailable_layers"] = unavailable
             return response
         else:
-            raise CommandError(f"Failed to load project from {path}{_project_error(project)}")
+            # A failed read() still adopts *path* as the project's file, so a
+            # later save_project() without a path would write there.
+            error = _project_error(project)
+            project.setFileName(file_name)
+            raise CommandError(f"Failed to load project from {path}{error}")
 
     @command
     def create_new_project(self, path, **kwargs):

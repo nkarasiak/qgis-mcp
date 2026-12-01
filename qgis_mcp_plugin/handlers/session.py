@@ -105,7 +105,7 @@ class SessionHandlers:
 
         vectors = [lyr for lyr in project.mapLayers().values() if lyr.type() == LAYER_VECTOR]
         memory = {
-            lyr.id(): lyr.materialize(QgsFeatureRequest())
+            lyr.id(): self._materialize_unfiltered(lyr)
             for lyr in vectors
             if lyr.providerType() == "memory"
         }
@@ -133,8 +133,16 @@ class SessionHandlers:
             "layer_count": len(project.mapLayers()),
             "path": path,
             "memory": memory,
-            # Journal position: commands after it are undone by a restore.
-            "seq": self._journal[-1]["seq"] if self._journal else 0,
+            # A memory layer's filter is not kept by the project file either.
+            "memory_filters": {
+                lyr.id(): lyr.subsetString()
+                for lyr in vectors
+                if lyr.providerType() == "memory" and lyr.subsetString()
+            },
+            # The journal as it stands: a restore puts it back, so restoring an
+            # older checkpoint and then this one does not lose what led here.
+            "journal": list(self._journal),
+            "journal_truncated": self._journal_truncated,
         }
         self._checkpoints[checkpoint_id] = checkpoint
         while len(self._checkpoints) > self._MAX_CHECKPOINTS:
@@ -151,6 +159,22 @@ class SessionHandlers:
                 "not hold. Commit them first to include them."
             )
         return response
+
+    @staticmethod
+    def _materialize_unfiltered(layer):
+        """Every feature of *layer*, including those its filter hides.
+
+        The memory layer comes back empty from the project file, so a feature
+        left out of the copy is gone after a restore.
+        """
+        subset = layer.subsetString()
+        if not subset:
+            return layer.materialize(QgsFeatureRequest())
+        layer.setSubsetString("")
+        try:
+            return layer.materialize(QgsFeatureRequest())
+        finally:
+            layer.setSubsetString(subset)
 
     @staticmethod
     def _checkpoint_summary(checkpoint):
@@ -179,6 +203,8 @@ class SessionHandlers:
         ok, unavailable = self._read_project(checkpoint["path"])
         if not ok:
             error = project.error()
+            # A failed read() still adopts the checkpoint as the project's file.
+            project.setFileName(file_name)
             raise CommandError(f"Could not read the checkpoint{f': {error}' if error else ''}")
         project.setFileName(file_name)
         for layer_id, snapshot in checkpoint["memory"].items():
@@ -188,11 +214,15 @@ class SessionHandlers:
             provider = layer.dataProvider()
             provider.truncate()
             provider.addFeatures(list(snapshot.getFeatures()))
+            subset = checkpoint.get("memory_filters", {}).get(layer_id)
+            if subset:
+                layer.setSubsetString(subset)
             layer.updateExtents()
         project.setDirty(True)
         self.iface.mapCanvas().refresh()
-        while self._journal and self._journal[-1]["seq"] > checkpoint["seq"]:
-            self._journal.pop()
+        self._journal.clear()
+        self._journal.extend(checkpoint["journal"])
+        self._journal_truncated = checkpoint["journal_truncated"]
         QgsMessageLog.logMessage(f"Checkpoint {checkpoint_id} restored", self.LOG_TAG, MSG_INFO)
         response = {"restored": checkpoint_id, **self._checkpoint_summary(checkpoint)}
         if unavailable:
@@ -225,4 +255,8 @@ class SessionHandlers:
         if clear:
             self._journal.clear()
             self._journal_truncated = False
+            # Exported is exported: a later restore must not bring it back.
+            for checkpoint in self._checkpoints.values():
+                checkpoint["journal"] = []
+                checkpoint["journal_truncated"] = False
         return response

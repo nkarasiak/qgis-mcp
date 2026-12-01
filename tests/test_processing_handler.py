@@ -25,6 +25,7 @@ def processing(plugin_handlers, monkeypatch):
         LOG_TAG = "test"
 
     server = Server()
+    server._jobs = {}  # QgisMCPServer.__init__ sets it
     calls = {"runner": None, "checked": None, "context": None}
 
     def run(algorithm, parameters, feedback=None, context=None):
@@ -690,3 +691,68 @@ def test_a_new_output_passes(file_output):
     server = with_run(writes=b"new")
 
     assert server._run_alg("gdal:translate", {"OUTPUT": str(out)})["OUTPUT"] == str(out)
+
+
+# --- review fixes ---------------------------------------------------------------
+
+
+def test_an_output_path_without_extension_is_checked_where_qgis_wrote_it(
+    processing, plugin_handlers, monkeypatch, tmp_path
+):
+    """QGIS writes OUTPUT='<dir>/out' as out.gpkg and says so in the result."""
+    server, _ = processing
+    declared = str(tmp_path / "out")
+    monkeypatch.setattr(server, "_missing_outputs", lambda alg, params: [declared])
+
+    def run(algorithm, parameters, feedback=None, context=None):
+        (tmp_path / "out.gpkg").write_bytes(b"written")
+        return {"OUTPUT": declared + ".gpkg"}
+
+    monkeypatch.setattr(sys.modules["processing"], "run", run)
+
+    assert server._run_alg("native:centroids", {"OUTPUT": declared})["OUTPUT"].endswith(".gpkg")
+
+
+def test_a_batch_run_gets_the_whole_remaining_budget(processing, monkeypatch):
+    """timeout bounds the batch; a 90 s run under timeout=600 was cancelled at 55 s."""
+    server, _ = processing
+    budgets = []
+
+    def run_alg(algorithm, params, feedback=None, context=None):
+        budgets.append(feedback.budget)
+        return {}
+
+    monkeypatch.setattr(server, "_run_alg", run_alg)
+
+    server.execute_processing_batch("native:buffer", [{}], timeout=600)
+
+    assert budgets[0] == pytest.approx(600, abs=1)
+
+
+def test_loaded_layers_leave_out_what_a_background_job_loaded_meanwhile(
+    processing, plugin_handlers, monkeypatch
+):
+    """The run pumps the event loop, where a finishing job adds its own layers."""
+    server, _ = processing
+    server._jobs = {"job1": {"state": "running"}}
+    run_and_load = sys.modules["processing"].runAndLoadResults
+
+    def run_while_a_job_finishes(*args, **kwargs):
+        server._jobs["job1"].update(
+            state="succeeded", loaded_layers=[{"id": "job_1", "name": "Job"}]
+        )
+        return run_and_load(*args, **kwargs)
+
+    monkeypatch.setattr(sys.modules["processing"], "runAndLoadResults", run_while_a_job_finishes)
+    _project(
+        plugin_handlers,
+        monkeypatch,
+        {},
+        {"new_1": _Layer("Buffered"), "job_1": _Layer("Job")},
+    )
+
+    response = server.execute_processing(
+        "native:buffer", {"INPUT": "c", "OUTPUT": "TEMPORARY_OUTPUT"}, load_results=True
+    )
+
+    assert response["loaded_layers"] == [{"id": "new_1", "name": "Buffered"}]

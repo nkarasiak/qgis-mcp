@@ -51,6 +51,24 @@ class _QuietCredentials(QgsCredentials):
         return False, password
 
 
+@contextlib.contextmanager
+def _quiet_credentials():
+    """Answer credential requests with "no" for the duration of the block.
+
+    QgsPostgresConn asks QgsCredentials for a username and password whenever libpq
+    refuses a connection (a stale saved password, a server that is down). In the GUI
+    that is a modal dialog, which stalls the event loop this server runs on until
+    someone clicks Cancel (#37), so every call that opens a connection goes in here.
+    """
+    previous = QgsCredentials.instance()
+    quiet = _QuietCredentials()
+    quiet.setInstance(quiet)
+    try:
+        yield
+    finally:
+        quiet.setInstance(previous)
+
+
 class ConnectionHandlers:
     """Saved data source connections - the Browser panel entries."""
 
@@ -161,19 +179,12 @@ class ConnectionHandlers:
     @staticmethod
     def _probe_connection(metadata, uri, target):
         """Open the connection *uri* and run one statement over it, or raise."""
-        # QgsPostgresConn asks QgsCredentials for a username and password whenever libpq
-        # refuses the connection. In the GUI that is a modal dialog, which stalls the event
-        # loop this server runs on until someone clicks Cancel (#37): answer "no" instead.
-        previous = QgsCredentials.instance()
-        quiet = _QuietCredentials()
-        quiet.setInstance(quiet)
         try:
-            connection = metadata.createConnection(uri.uri(False), {})
-            connection.executeSql("SELECT 1")
+            with _quiet_credentials():
+                connection = metadata.createConnection(uri.uri(False), {})
+                connection.executeSql("SELECT 1")
         except Exception as exc:
             raise CommandError(f"Failed to connect to PostgreSQL ({target}): {exc}") from exc
-        finally:
-            quiet.setInstance(previous)
         return connection
 
     @command
@@ -271,7 +282,7 @@ class ConnectionHandlers:
         conn = self._connection(provider, connection)
         schemas = []
         if conn.capabilities() & CONN_CAP_SCHEMAS:
-            with contextlib.suppress(Exception):
+            with contextlib.suppress(Exception), _quiet_credentials():
                 schemas = list(conn.schemas())
         if schema is None and schemas:
             return {
@@ -281,8 +292,13 @@ class ConnectionHandlers:
                 "message": "Pass schema= to list the tables of one of these schemas",
             }
 
+        try:
+            with _quiet_credentials():
+                found = conn.tables(schema or "")
+        except QgsProviderConnectionException as e:
+            raise CommandError(f"Listing tables failed: {e}") from e
         tables = []
-        for table in conn.tables(schema or ""):
+        for table in found:
             flags = table.flags()
             crs_list = []
             with contextlib.suppress(Exception):
@@ -322,34 +338,37 @@ class ConnectionHandlers:
     ):
         """Load a connection table (or a SQL query against it) as a project layer."""
         conn = self._connection(provider, connection)
-        if sql:
-            if not conn.capabilities() & CONN_CAP_SQL_LAYERS:
-                raise CommandError(f"Provider {provider!r} cannot build layers from SQL queries")
-            options = QgsAbstractDatabaseProviderConnection.SqlVectorLayerOptions()
-            options.sql = sql
-            options.layerName = name or "query"
-            if geometry_column:
-                options.geometryColumn = geometry_column
-            if primary_key:
-                options.primaryKeyColumns = [primary_key]
-            layer = conn.createSqlVectorLayer(options)
-        elif table:
-            uri = conn.tableUri(schema or "", table)
-            if conn.providerKey() != "ogr":
-                # tableUri() names no geometry column, which the postgres provider
-                # reads as a geometryless table (#53). OGR uris are file paths.
-                ds_uri = QgsDataSourceUri(uri)
-                if not geometry_column:
-                    with contextlib.suppress(Exception):
-                        geometry_column = conn.table(schema or "", table).geometryColumn()
+        with _quiet_credentials():
+            if sql:
+                if not conn.capabilities() & CONN_CAP_SQL_LAYERS:
+                    raise CommandError(
+                        f"Provider {provider!r} cannot build layers from SQL queries"
+                    )
+                options = QgsAbstractDatabaseProviderConnection.SqlVectorLayerOptions()
+                options.sql = sql
+                options.layerName = name or "query"
                 if geometry_column:
-                    ds_uri.setGeometryColumn(geometry_column)
+                    options.geometryColumn = geometry_column
                 if primary_key:
-                    ds_uri.setKeyColumn(primary_key)
-                uri = ds_uri.uri(False)
-            layer = QgsVectorLayer(uri, name or table, conn.providerKey())
-        else:
-            raise CommandError("Either table or sql must be provided")
+                    options.primaryKeyColumns = [primary_key]
+                layer = conn.createSqlVectorLayer(options)
+            elif table:
+                uri = conn.tableUri(schema or "", table)
+                if conn.providerKey() != "ogr":
+                    # tableUri() names no geometry column, which the postgres provider
+                    # reads as a geometryless table (#53). OGR uris are file paths.
+                    ds_uri = QgsDataSourceUri(uri)
+                    if not geometry_column:
+                        with contextlib.suppress(Exception):
+                            geometry_column = conn.table(schema or "", table).geometryColumn()
+                    if geometry_column:
+                        ds_uri.setGeometryColumn(geometry_column)
+                    if primary_key:
+                        ds_uri.setKeyColumn(primary_key)
+                    uri = ds_uri.uri(False)
+                layer = QgsVectorLayer(uri, name or table, conn.providerKey())
+            else:
+                raise CommandError("Either table or sql must be provided")
 
         if layer is None or not layer.isValid():
             target = f"query {sql!r}" if sql else f"table {table!r}"
@@ -375,7 +394,7 @@ class ConnectionHandlers:
         provider_key = conn.providerKey()
 
         exists = False
-        with contextlib.suppress(Exception):
+        with contextlib.suppress(Exception), _quiet_credentials():
             exists = conn.tableExists(schema or "", table)
         if exists and not overwrite:
             raise CommandError(
@@ -398,9 +417,10 @@ class ConnectionHandlers:
             uri = ds_uri.uri(False)
             options = {"overwrite": bool(overwrite)}
 
-        result, error = QgsVectorLayerExporter.exportLayer(
-            layer, uri, provider_key, layer.crs(), False, options
-        )
+        with _quiet_credentials():
+            result, error = QgsVectorLayerExporter.exportLayer(
+                layer, uri, provider_key, layer.crs(), False, options
+            )
         if result != EXPORT_SUCCESS:
             raise CommandError(f"Import failed ({result}): {error}")
         return {
@@ -420,19 +440,20 @@ class ConnectionHandlers:
             raise CommandError(f"Provider {provider!r} cannot execute SQL")
         # execSql rather than executeSql: it also names the columns, which bare
         # row lists left to positional guessing (a SELECT * cannot be read).
-        try:
-            result = conn.execSql(sql)
-        except QgsProviderConnectionException as e:
-            # The database's own message, as a user error rather than a plugin bug.
-            raise CommandError(f"SQL failed: {e}") from e
         limit = int(limit)
         rows = []
         truncated = False
-        while result.hasNextRow():
-            if 0 <= limit <= len(rows):
-                truncated = True
-                break
-            rows.append(result.nextRow())
+        with _quiet_credentials():
+            try:
+                result = conn.execSql(sql)
+            except QgsProviderConnectionException as e:
+                # The database's own message, as a user error rather than a plugin bug.
+                raise CommandError(f"SQL failed: {e}") from e
+            while result.hasNextRow():
+                if 0 <= limit <= len(rows):
+                    truncated = True
+                    break
+                rows.append(result.nextRow())
         return {
             "columns": list(result.columns()),
             "rows": [[self._convert_attribute(v) for v in row] for row in rows],

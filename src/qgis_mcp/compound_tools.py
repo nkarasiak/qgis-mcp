@@ -92,6 +92,25 @@ class _Params(dict):
         self._read.add(key)
         return super().__contains__(key)
 
+    def get_int(self, key, default=None):
+        """*key* as an int, *default* when absent or null, else a ToolError.
+
+        Granular tools get this check from pydantic; here a "100" or "abc"
+        reached a comparison or int() and failed as a bare TypeError/ValueError,
+        which mcp >= 2.1 masks.
+        """
+        value = self.get(key)
+        if value is None:
+            return default
+        if not isinstance(value, bool):
+            try:
+                as_int = int(value)
+                if as_int == value or isinstance(value, str):
+                    return as_int
+            except (TypeError, ValueError):
+                pass
+        raise ToolError(f"{self._where}: '{key}' must be an integer, got {value!r}")
+
     def forwarded(self) -> dict:
         """All params as a plain dict, for a handler that passes them through.
 
@@ -446,11 +465,12 @@ def register_compound_tools(mcp: FastMCP, _send, _confirm_destructive):  # noqa:
     # ------------------------------------------------------------------
 
     async def features_get(ctx, kwargs):
-        if refusal := feature_limit_error(kwargs.get("limit", 10)):
+        limit = kwargs.get_int("limit", 10)
+        if refusal := feature_limit_error(limit):
             raise ToolError(refusal)
         payload = {
             "layer_id": kwargs["layer_id"],
-            "limit": kwargs.get("limit", 10),
+            "limit": limit,
             "offset": kwargs.get("offset", 0),
             "include_geometry": kwargs.get("include_geometry", False),
         }
@@ -859,7 +879,8 @@ def register_compound_tools(mcp: FastMCP, _send, _confirm_destructive):  # noqa:
             "- set_scale: scale (float, optional), rotation (float, optional)"
             f"{_PARAMS_NOTE}"
         ),
-        annotations=ToolAnnotations(readOnlyHint=True),
+        # Not read-only: set_extent and set_scale move the canvas.
+        annotations=ToolAnnotations(idempotentHint=True),
     )
     async def canvas(
         ctx: Context, action: str, params: dict[str, Any] | None = None
@@ -951,7 +972,7 @@ def register_compound_tools(mcp: FastMCP, _send, _confirm_destructive):  # noqa:
             "- export_atlas: layout_name (str), output_path (str), format (str, default 'pdf'), dpi (int, default 300)"
             f"{_PARAMS_NOTE}"
         ),
-        annotations=ToolAnnotations(idempotentHint=True),
+        # Not idempotent: create_layout and add_* add a new item on every call.
     )
     async def render(
         ctx: Context, action: str, params: dict[str, Any] | None = None
@@ -968,10 +989,11 @@ def register_compound_tools(mcp: FastMCP, _send, _confirm_destructive):  # noqa:
         The socket waits 5s longer than the plugin-side deadline so the plugin
         fails first, with a real message.
         """
-        if kwargs.get("timeout") is None:
+        timeout = kwargs.get_int("timeout")
+        if timeout is None:
             return TIMEOUT_LONG
-        payload["timeout"] = kwargs["timeout"]
-        return int(kwargs["timeout"]) + 5
+        payload["timeout"] = timeout
+        return timeout + 5
 
     async def processing_execute(ctx, kwargs):
         await ctx.info(f"Running algorithm: {kwargs['algorithm']}")
@@ -1149,6 +1171,11 @@ def register_compound_tools(mcp: FastMCP, _send, _confirm_destructive):  # noqa:
 
     async def batch_execute(ctx, kwargs):
         commands = kwargs["commands"]
+        if not isinstance(commands, list) or not all(isinstance(c, dict) for c in commands):
+            raise ToolError(
+                "batch action 'execute': commands must be a list of "
+                "{'type': '<command>', 'params': {...}} objects"
+            )
         for cmd in commands:
             cmd_type = cmd.get("type", "")
             if cmd_type in BATCH_BLOCKED_COMMANDS:
@@ -1369,7 +1396,7 @@ def register_compound_tools(mcp: FastMCP, _send, _confirm_destructive):  # noqa:
             "layer_ids (list[str], optional), limit (int, default 10), crs (str, optional)"
             f"{_PARAMS_NOTE}"
         ),
-        annotations=ToolAnnotations(readOnlyHint=True),
+        # Not read-only: sql with as_layer=true adds a layer to the project.
     )
     async def query(
         ctx: Context, action: str, params: dict[str, Any] | None = None

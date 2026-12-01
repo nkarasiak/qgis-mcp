@@ -87,7 +87,7 @@ Or, if you have a local clone of this repository:
 
 ## Config file locations per client
 
-These clients all use the generic `mcpServers` + `command`/`args` block above, so
+These clients use the generic `command`/`args` block above (under the root key in the last column), so
 `python install.py --non-interactive --clients <name>` writes it for you (merging into the
 existing file and leaving a `.bak` beside it).
 
@@ -95,7 +95,7 @@ existing file and leaving a `.bak` beside it).
 |---|---|---|---|
 | Claude Desktop | `claude-desktop` | `%APPDATA%\Claude\claude_desktop_config.json` (macOS: `~/Library/Application Support/Claude/`, Linux: `~/.config/Claude/`) | `mcpServers` |
 | Cursor | `cursor` | `~/.cursor/mcp.json` | `mcpServers` |
-| VS Code (project-local) | `vscode` | `<repo>/.vscode/mcp.json` | `mcpServers` |
+| VS Code (project-local) | `vscode` | `<repo>/.vscode/mcp.json` | `servers` (entry also carries `"type": "stdio"`) |
 | Windsurf | `windsurf` | `~/.codeium/windsurf/mcp_config.json` | `mcpServers` |
 | Zed | `zed` | `~/.config/zed/settings.json` (Windows: `%APPDATA%\Zed\settings.json`) | `context_servers` |
 | Kimi Code CLI | `kimi` | `~/.kimi-code/mcp.json` (or `$KIMI_CODE_HOME/mcp.json`) | `mcpServers` |

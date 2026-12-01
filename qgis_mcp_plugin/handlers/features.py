@@ -479,6 +479,7 @@ class FeatureHandlers:
     def update_feature_geometry(self, layer_id, updates, **kwargs):
         layer = self._get_vector_layer(layer_id)
         geom_map = {}
+        warnings = []
         for i, upd in enumerate(updates):
             unknown = sorted(set(upd) - {"fid", "geometry_wkt"})
             if unknown:
@@ -495,6 +496,7 @@ class FeatureHandlers:
             geom = QgsGeometry.fromWkt(upd["geometry_wkt"])
             if geom.isNull():
                 raise CommandError(f"Update {i}: invalid geometry_wkt: {upd['geometry_wkt']!r}")
+            warnings.extend(self._geometry_warnings(i, geom, layer))
             geom_map[fid] = geom
 
         if geom_map:
@@ -512,12 +514,17 @@ class FeatureHandlers:
                     raise CommandError(f"Failed to update geometries{self._provider_error(dp)}")
             layer.updateExtents()
             layer.triggerRepaint()
-        return {"updated": len(geom_map), "buffered": layer.isEditable()}
+        response = {"updated": len(geom_map), "buffered": layer.isEditable()}
+        if warnings:
+            response["warnings"] = warnings
+        return response
 
     @command
     def select_features(self, layer_id, expression=None, fids=None, **kwargs):
         layer = self._get_vector_layer(layer_id)
 
+        if fids is not None and expression:
+            raise CommandError("Pass fids or expression, not both")
         if fids is not None:
             layer.selectByIds(fids)
         elif expression:
@@ -559,13 +566,16 @@ class FeatureHandlers:
         v_type = self._pick(type_map, field_type.lower(), "field_type")
         field = QgsField(field_name, v_type, field_type, length or 0, precision or 0)
 
+        # Under an open session the buffer keys its edits by field index:
+        # changing the provider's fields beneath it moves those edits onto the
+        # wrong columns at commit.
         dp = layer.dataProvider()
         dp.clearErrors()
-        if dp.addAttributes([field]):
-            layer.updateFields()
-            return {"ok": True, "field_name": field_name}
-        else:
+        buffered = layer.isEditable()
+        if not (layer.addAttribute(field) if buffered else dp.addAttributes([field])):
             raise CommandError(f"Failed to add field: {field_name}{self._provider_error(dp)}")
+        layer.updateFields()
+        return {"ok": True, "field_name": field_name, "buffered": buffered}
 
     @command
     def delete_field(self, layer_id, field_name, **kwargs):
@@ -577,11 +587,11 @@ class FeatureHandlers:
 
         dp = layer.dataProvider()
         dp.clearErrors()
-        if dp.deleteAttributes([idx]):
-            layer.updateFields()
-            return {"ok": True, "field_name": field_name}
-        else:
+        buffered = layer.isEditable()  # see add_field
+        if not (layer.deleteAttribute(idx) if buffered else dp.deleteAttributes([idx])):
             raise CommandError(f"Failed to delete field: {field_name}{self._provider_error(dp)}")
+        layer.updateFields()
+        return {"ok": True, "field_name": field_name, "buffered": buffered}
 
     @command
     def rename_field(self, layer_id, old_name, new_name, **kwargs):
@@ -593,11 +603,15 @@ class FeatureHandlers:
 
         dp = layer.dataProvider()
         dp.clearErrors()
-        if dp.renameAttributes({idx: new_name}):
-            layer.updateFields()
-            return {"ok": True, "old_name": old_name, "new_name": new_name}
-        else:
+        buffered = layer.isEditable()  # see add_field
+        if not (
+            layer.renameAttribute(idx, new_name)
+            if buffered
+            else dp.renameAttributes({idx: new_name})
+        ):
             raise CommandError(f"Failed to rename field: {old_name}{self._provider_error(dp)}")
+        layer.updateFields()
+        return {"ok": True, "old_name": old_name, "new_name": new_name, "buffered": buffered}
 
     @command
     def field_calculator(
@@ -646,6 +660,7 @@ class FeatureHandlers:
         expr.prepare(ctx)
 
         if not layer.startEditing():
+            self._drop_created_field(layer, field_name, created)
             raise CommandError("Could not start editing layer")
         updated = 0
         failed = 0
@@ -667,7 +682,11 @@ class FeatureHandlers:
                 first_error = f"fid {feat.id()}: {error}"
         if not layer.commitChanges():
             errs = "; ".join(layer.commitErrors())
-            raise CommandError(f"Commit failed: {errs}")
+            # The session is ours: left open, it holds the uncommitted values
+            # and the next call refuses to run until someone closes it.
+            layer.rollBack()
+            self._drop_created_field(layer, field_name, created)
+            raise CommandError(f"Commit failed, edits rolled back: {errs}")
         response = {
             "ok": True,
             "field_name": field_name,
@@ -695,6 +714,16 @@ class FeatureHandlers:
             response["measurement"] = measurement
         return response
 
+    @staticmethod
+    def _drop_created_field(layer, field_name, created):
+        """Remove the field field_calculator added, when the call fails after it."""
+        if not created:
+            return
+        dp = layer.dataProvider()
+        idx = dp.fields().indexOf(field_name)
+        if idx >= 0 and dp.deleteAttributes([idx]):
+            layer.updateFields()
+
     @command
     def get_unique_values(self, layer_id, field, limit=1000, **kwargs):
         """Return distinct values of a field (limit -1 for all)."""
@@ -711,6 +740,8 @@ class FeatureHandlers:
             values = sorted(values, key=lambda x: (str(type(x)), x))
         if limit >= 0:
             values = values[:limit]
+        # Sorted on the raw values (dates as dates), then made JSON-safe.
+        values = [self._convert_attribute(v) for v in values]
         # NULL is dropped from values; say whether the field has any.
         has_null = any(v is None or str(v) == "NULL" for v in raw)
         if truncated and not has_null:
@@ -765,7 +796,9 @@ class FeatureHandlers:
             raise CommandError(f"Parser error: {exp.parserErrorString()}")
         if exp.hasEvalError():
             raise CommandError(f"Eval error: {exp.evalErrorString()}")
-        return {"expression": expression, "result": value}
+        if isinstance(value, QgsGeometry):
+            value = value.asWkt()
+        return {"expression": expression, "result": self._convert_attribute(value)}
 
     @command
     def execute_sql(

@@ -74,6 +74,57 @@ def test_accepted_command_resets_the_failure_count(server, peer, monkeypatch):
     assert list(server._auth_failures.values()) == [1]
 
 
+def test_a_non_object_frame_does_not_reset_the_failure_count(server, peer, monkeypatch):
+    monkeypatch.setenv("QGIS_MCP_TOKEN", "right")
+    bad = _frame({"type": "ping", "token": "wrong"})
+    peer.sendall((bad * (server.MAX_AUTH_FAILURES - 1) + _frame([])) * 2)
+
+    server.process_server()
+
+    assert server.clients == {}, "refused before auth, so it cannot vouch for the peer"
+
+
+def test_a_batch_entry_with_a_non_string_type_fails_alone(server):
+    results = server.batch([{"type": []}, {"type": "ping"}])
+
+    assert results[0]["status"] == "error" and "internal" not in results[0]
+    assert results[1] == {"status": "success", "result": {"pong": True}}
+
+
+@pytest.mark.parametrize("error", ["CommandError", "RuntimeError"])
+def test_error_messages_do_not_leak_a_connection_password(
+    server, server_module, monkeypatch, error
+):
+    exc = getattr(server_module, error, None) or RuntimeError
+    message = "Connection failed: dbname='x' host=h user='u' password='s3cret' sslmode=disable"
+
+    def failing(**kwargs):
+        raise exc(message)
+
+    monkeypatch.setattr(server, "ping", failing)
+    log = server_module.QgsMessageLog.logMessage
+    log.reset_mock()
+
+    response = server._dispatch({"type": "ping"})
+
+    assert response["status"] == "error"
+    assert "s3cret" not in response["message"] and "host=h" in response["message"]
+    assert all("s3cret" not in str(call) for call in log.call_args_list)
+
+
+def test_an_oversized_response_is_answered_with_an_error(server, server_module, peer, monkeypatch):
+    """Dropping the connection instead would leave the client free to re-run the command."""
+    monkeypatch.setattr(server_module, "MAX_OUTBOUND_BYTES", 1000)
+    (ours,) = server.clients
+
+    server._send_response(ours, {"status": "success", "result": "x" * 5000})
+
+    reply = _read_frame(peer)
+    assert reply["status"] == "error"
+    assert reply["message"].startswith("Response too large: ")
+    assert ours in server.clients
+
+
 def test_batch_rejects_malformed_shapes(server, server_module):
     with pytest.raises(server_module.CommandError):
         server.batch("ping")

@@ -86,6 +86,36 @@ def test_set_canvas_extent_refuses_an_invalid_crs(canvas, plugin_handlers):
     canvas.iface.mapCanvas.return_value.setExtent.assert_not_called()
 
 
+class CsError(Exception):
+    pass
+
+
+def _unreachable(*args, **kwargs):
+    raise CsError("Forward transform of (0, 95): Invalid coordinate")
+
+
+@pytest.mark.parametrize(
+    "call",
+    [
+        lambda s: s.transform_coordinates("EPSG:4326", "EPSG:3857", point={"x": 0, "y": 95}),
+        lambda s: s.set_canvas_extent(0, 0, 1, 95, crs="EPSG:3857"),
+    ],
+    ids=["transform_coordinates", "set_canvas_extent"],
+)
+def test_an_untransformable_coordinate_is_a_command_error(
+    canvas, plugin_handlers, monkeypatch, call
+):
+    """A QgsCsException reached _dispatch as an internal error (a plugin defect)."""
+    mod = plugin_handlers.canvas
+    monkeypatch.setattr(mod, "QgsCsException", CsError)
+    monkeypatch.setattr(mod, "QgsPointXY", lambda x, y: (x, y))
+    monkeypatch.setattr(Transform, "transform", _unreachable, raising=False)
+    monkeypatch.setattr(Transform, "transformBoundingBox", _unreachable)
+
+    with pytest.raises(plugin_handlers.base.CommandError, match="Invalid coordinate"):
+        call(canvas)
+
+
 def test_set_canvas_extent_warns_when_the_box_crosses_the_antimeridian(canvas):
     result = canvas.set_canvas_extent(0, 0, 1, 1, crs="EPSG:3832")
 

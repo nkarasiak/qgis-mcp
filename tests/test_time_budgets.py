@@ -72,6 +72,25 @@ def test_execute_code_errors_still_carry_elapsed(system):
     assert "elapsed" in result
 
 
+def test_execute_code_deadline_survives_a_script_catching_exception(system):
+    """Python unsets a trace function that raised, so a caught deadline never fired again."""
+    code = (
+        "try:\n    while True:\n        pass\nexcept Exception:\n    print('swallowed')\n"
+        "import time\nt = time.monotonic()\nwhile time.monotonic() - t < 2:\n    pass\n"
+    )
+    result = system.execute_code(code, timeout=0.1)
+    assert result["timed_out"] is True
+    assert result["stdout"] == ""
+
+
+@pytest.mark.parametrize("code", ["import sys\nsys.exit(3)\n", "raise SystemExit\n"])
+def test_execute_code_exit_is_reported_not_raised(system, code):
+    """Escaping the dispatch timer's slot, SystemExit terminates QGIS itself."""
+    result = system.execute_code(code)
+    assert result["executed"] is False
+    assert "exit" in result["error"]
+
+
 @pytest.fixture
 def processing(plugin_handlers, monkeypatch):
     class Server(plugin_handlers.processing.ProcessingHandlers):

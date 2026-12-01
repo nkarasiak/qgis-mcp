@@ -120,7 +120,15 @@ def _client_registry() -> dict[str, ClientInfo]:
     return {
         "claude-desktop": {"path": claude_cfg, "key": "mcpServers"},
         "cursor": {"path": cursor_cfg, "key": "mcpServers"},
-        "vscode": {"path": vscode_cfg, "key": "mcpServers", "project_local": True},
+        # VS Code's .vscode/mcp.json keys servers by "servers" and wants a "type";
+        # earlier versions of this script wrote "mcpServers", which VS Code ignores.
+        "vscode": {
+            "path": vscode_cfg,
+            "key": "servers",
+            "entry_format": "vscode",
+            "legacy_keys": ["mcpServers"],
+            "project_local": True,
+        },
         "windsurf": {"path": windsurf_cfg, "key": "mcpServers"},
         "zed": {"path": zed_cfg, "key": "context_servers"},
         "claude-code": {"print_only": True, "cli": "claude"},
@@ -366,37 +374,41 @@ def uninstall_plugin(profile: str, version: str = "auto", force: bool = False) -
 def _jsonc_to_json(text: str) -> str:
     """Convert potential JSONC json file to valid JSON.
 
-    One pass, with the string-literal branch first so anything quoted is kept
-    verbatim: URLs (`https://`), a `//` or a `/*` inside a value. Block and line
-    comments outside strings are dropped, then trailing commas in objects and
-    arrays. `[^\\n]` in the line-comment branch because DOTALL is on for the
+    Each pass has the string-literal branch first so anything quoted is kept
+    verbatim: URLs (`https://`), a `//`, a `/*` or a `, }` inside a value. Block
+    and line comments outside strings are dropped, then trailing commas in
+    objects and arrays. `[^\\n]` in the line-comment branch because DOTALL is on for the
     block comment branch and `.` would otherwise swallow the rest of the file.
     """
+    string = r'("(?:\\.|[^"\\])*")'
     stripped = re.sub(
-        r'("(?:\\.|[^"\\])*")|/\*.*?\*/|//[^\n]*',
+        string + r"|/\*.*?\*/|//[^\n]*",
         lambda m: m.group(1) or "",
         text,
         flags=re.DOTALL,
     )
-    return re.sub(r",\s*([}\]])", r"\1", stripped)
+    # Second pass after the comments are gone (a comment may sit between the
+    # comma and the bracket), string-aware too so ", }" inside a value is kept.
+    return re.sub(string + r"|,\s*([}\]])", lambda m: m.group(1) or m.group(2), stripped)
 
 
 def _read_json(path: Path) -> dict:
-    if not path.exists() or not (text := path.read_text(encoding="utf-8").strip()):
+    # utf-8-sig: Notepad and PowerShell 5.1 save with a BOM, which json.loads refuses.
+    if not path.exists() or not (text := path.read_text(encoding="utf-8-sig").strip()):
         return {}
 
     try:
-        return json.loads(text)
+        config = json.loads(text)
     except json.JSONDecodeError:
-        pass
-
-    try:
-        cleaned = _jsonc_to_json(text)
-        config = json.loads(cleaned)
+        try:
+            config = json.loads(_jsonc_to_json(text))
+        except json.JSONDecodeError as e:
+            raise ValueError(f"Failed to parse {path}: not valid JSON or JSONC. Error: {e}") from e
         print(f"  Note: {path} has comments; they are not preserved when it is rewritten.")
-        return config
-    except json.JSONDecodeError as e:
-        raise ValueError(f"Failed to parse {path}: not valid JSON or JSONC. Error: {e}") from e
+
+    if not isinstance(config, dict):
+        raise ValueError(f"{path}: top level is a {type(config).__name__}, not a JSON object")
+    return config
 
 
 def _backup(path: Path) -> None:
@@ -418,11 +430,17 @@ def _backup(path: Path) -> None:
 
 
 def _write_json(path: Path, data: dict) -> None:
+    # Write through a symlink (dotfile managers link configs into place):
+    # os.replace onto the link itself would swap it for a plain file.
+    path = path.resolve()
     path.parent.mkdir(parents=True, exist_ok=True)
     # Serialize into a sibling temp file first: an open(path, "w") truncates the
     # existing config before json.dumps runs, so a failure there loses it.
     tmp = path.with_suffix(path.suffix + ".tmp")
     tmp.write_text(json.dumps(data, indent=2) + "\n", encoding="utf-8")
+    if path.exists():
+        # Keep a 0600 config 0600: these files can hold API keys in "env".
+        shutil.copymode(path, tmp)
     os.replace(tmp, path)
 
 
@@ -494,6 +512,8 @@ def configure_client(client_name: str, remote: bool) -> None:
         entry = _opencode_server_entry(remote)
     else:
         entry = _remote_entry() if remote else _local_entry()
+        if info.get("entry_format") == "vscode":
+            entry = {"type": "stdio", **entry}
 
     config = _read_json(path)
     if path.exists():
@@ -544,11 +564,18 @@ def unconfigure_client(client_name: str) -> None:
     key = info["key"]
 
     config = _read_json(path)
-    if key in config and "qgis" in config[key]:
+    # Also the keys older versions of this script wrote the entry under.
+    keys = [
+        k
+        for k in (key, *info.get("legacy_keys", ()))
+        if isinstance(config.get(k), dict) and "qgis" in config[k]
+    ]
+    if keys:
         _backup(path)
-        del config[key]["qgis"]
-        if not config[key]:
-            del config[key]
+        for k in keys:
+            del config[k]["qgis"]
+            if not config[k]:
+                del config[k]
         _write_json(path, config)
         print(f"  Removed qgis from: {path}")
     else:

@@ -34,8 +34,12 @@ from ..errors import CommandError
 from ..registry import command
 
 
-class _CodeDeadline(Exception):
-    """Raised by the execute_code trace function once the budget is spent."""
+class _CodeDeadline(BaseException):
+    """Raised by the execute_code trace function once the budget is spent.
+
+    A BaseException so a script's ``except Exception`` cannot swallow it: Python
+    unsets a trace function that raised, so a caught deadline never fires again.
+    """
 
 
 class SystemHandlers:
@@ -210,6 +214,14 @@ class SystemHandlers:
                     f"Code cancelled after {budget:g}s (timeout). Pass a larger 'timeout' or "
                     "split the work into smaller scripts; side effects up to this point stand."
                 ),
+            )
+        except SystemExit as e:
+            # exit()/quit()/sys.exit() must not leave here: escaping the QTimer
+            # slot that dispatches commands terminates QGIS itself.
+            return output(
+                executed=False,
+                error=f"Code called exit ({e.code!r}); QGIS was not closed.",
+                traceback=traceback.format_exc(),
             )
         except Exception as e:
             return output(executed=False, error=str(e), traceback=traceback.format_exc())

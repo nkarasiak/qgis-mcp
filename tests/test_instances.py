@@ -265,7 +265,9 @@ async def test_every_tool_forwards_instance():
     """
     seen: list = []
 
-    def fake_send_sync(command_type, params=None, timeout=30, instance=None, retries=None):
+    def fake_send_sync(
+        command_type, params=None, timeout=30, instance=None, retries=None, lock_timeout=None
+    ):
         # Mirror _send_sync's real signature: _send passes every argument
         # positionally, so a stub that is one parameter short raises TypeError and
         # the suppress() below would hide it as "never reached _send_sync".

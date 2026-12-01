@@ -15,7 +15,6 @@ from qgis_mcp.protocol import (
     DEFAULT_HOST,
     DEFAULT_PORT,
     HEADER_STRUCT,
-    MAX_MESSAGE_SIZE,
     RECV_CHUNK_SIZE,
     TIMEOUT_DEFAULT,
     TIMEOUT_LONG,
@@ -32,6 +31,15 @@ logger = logging.getLogger("QgisMCPClient")
 # carry their own host) stalls ~21s per attempt - times the retry schedule, that
 # is minutes for one tool call. A local refusal is immediate either way.
 _CONNECT_TIMEOUT = 3.0
+
+
+class ResponseRejected(ConnectionError):
+    """The request was sent but its response could not be read (too large, not a frame).
+
+    A ``ConnectionError`` so the socket is dropped and the pool reconnects, but
+    like ``CommandTimeout`` it must not be retried: QGIS already ran the command,
+    so a retry would run it again.
+    """
 
 
 class QgisMCPClient:
@@ -75,9 +83,10 @@ class QgisMCPClient:
             self.socket = None
             self._current_timeout = None
 
-    # The plugin refuses to frame anything larger, so a bigger cap here would
-    # only describe messages that cannot arrive.
-    _MAX_RESPONSE_SIZE = MAX_MESSAGE_SIZE
+    # The plugin's outbound cap (wire.MAX_OUTBOUND_BYTES). Its 10 MB
+    # MAX_MESSAGE_SIZE bounds only what it *receives*: renders and execute_code
+    # output can legitimately come back larger than that.
+    _MAX_RESPONSE_SIZE = 64 * 1024 * 1024
 
     def _recv_exact(self, n):
         """Read exactly n bytes from the socket.
@@ -88,7 +97,10 @@ class QgisMCPClient:
         similar to the extend approach on loopback.
         """
         if n > self._MAX_RESPONSE_SIZE:
-            raise ValueError(f"Response too large: {n} bytes (max {self._MAX_RESPONSE_SIZE})")
+            raise ResponseRejected(
+                f"Response too large: {n} bytes (max {self._MAX_RESPONSE_SIZE}). "
+                "The command ran in QGIS; ask for less (smaller render, fewer rows)."
+            )
         buf = bytearray(n)
         view = memoryview(buf)
         pos = 0
@@ -166,13 +178,12 @@ class QgisMCPClient:
             self.disconnect()
             raise CommandTimeout(f"Socket operation timed out after {timeout}s") from err
         except ValueError as err:
-            # Protocol framing error (e.g. "Response too large", or a payload
-            # that is not JSON) - the socket buffer is now out of sync, so close
-            # it and let callers reconnect. The plugin never frames either, so
-            # whatever answered is most likely not QGIS: Blender's MCP add-on,
-            # for one, also defaults to 9876.
+            # Protocol framing error (a payload that is not JSON) - the socket
+            # buffer is now out of sync, so close it and let callers reconnect.
+            # The plugin never sends that, so whatever answered is most likely
+            # not QGIS: Blender's MCP add-on, for one, also defaults to 9876.
             self.disconnect()
-            raise ConnectionError(
+            raise ResponseRejected(
                 f"Protocol framing error from {self.host}:{self.port}, connection reset. "
                 "Whatever answered there does not speak the QGIS MCP protocol; another "
                 "program may hold the port. Give the QGIS plugin its own port (the "

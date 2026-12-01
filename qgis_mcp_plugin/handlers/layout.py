@@ -238,6 +238,7 @@ class LayoutHandlers:
         bar.applyDefaultSize()
         layout.addLayoutItem(bar)
         bar.attemptMove(QgsLayoutPoint(x, y))
+        bar.attemptResize(QgsLayoutSize(width, height))
         return {"ok": True, "uuid": bar.uuid()}
 
     @command
@@ -299,14 +300,16 @@ class LayoutHandlers:
         atlas.setCoverageLayer(layer)
         if page_name_expression:
             atlas.setPageNameExpression(page_name_expression)
+        # Set on every call: a reconfigure without a filter or sort used to
+        # keep the previous call's, and count reflected it.
+        atlas.setFilterFeatures(bool(filter_expression))
+        atlas.setSortFeatures(bool(sort_expression))
         if filter_expression:
-            atlas.setFilterFeatures(True)
             # Returns (ok, error); a syntax error otherwise left count 0 and ok.
             ok, error = atlas.setFilterExpression(filter_expression)
             if not ok:
                 raise CommandError(f"Atlas filter expression error: {error}")
         if sort_expression:
-            atlas.setSortFeatures(True)
             atlas.setSortExpression(sort_expression)
         atlas.updateFeatures()
         return {

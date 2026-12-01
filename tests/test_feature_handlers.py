@@ -679,3 +679,114 @@ def test_add_features_without_crs_stores_the_wkt_as_given(adder):
 
     geom.transform.assert_not_called()
     assert "warnings" not in result
+
+
+def test_update_feature_geometry_refuses_a_geometry_the_layer_cannot_hold(adder, plugin_handlers):
+    """The provider stored a polygon on a point layer; add_features already refused it."""
+    server, layer, _ = adder
+    layer.geometryType.return_value = "point"
+    layer.getFeature.return_value.isValid.return_value = True
+
+    with pytest.raises(plugin_handlers.base.CommandError, match="polygon geometry on a point"):
+        server.update_feature_geometry(
+            "lid", [{"fid": 1, "geometry_wkt": "POLYGON((0 0,1 0,1 1,0 0))"}]
+        )
+
+    layer.dataProvider.return_value.changeGeometryValues.assert_not_called()
+
+
+# --- schema changes and the edit buffer ------------------------------------------
+
+_SCHEMA_CALLS = {
+    "add_field": (lambda s: s.add_field("lid", "f", "int"), "addAttribute", "addAttributes"),
+    "delete_field": (lambda s: s.delete_field("lid", "f"), "deleteAttribute", "deleteAttributes"),
+    "rename_field": (
+        lambda s: s.rename_field("lid", "f", "g"),
+        "renameAttribute",
+        "renameAttributes",
+    ),
+}
+
+
+@pytest.mark.parametrize("name", sorted(_SCHEMA_CALLS))
+@pytest.mark.parametrize("editing", [True, False])
+def test_schema_changes_go_through_an_open_edit_session(server, layer, features, name, editing):
+    """Under a session, a provider-side delete shifted buffered edits onto the next column."""
+    call, layer_method, provider_method = _SCHEMA_CALLS[name]
+    layer.isEditable.return_value = editing
+    layer.fields.return_value.indexOf.return_value = 1
+
+    result = call(server)
+
+    assert result["buffered"] is editing
+    assert getattr(layer, layer_method).called is editing
+    assert getattr(layer.dataProvider.return_value, provider_method).called is not editing
+
+
+# --- JSON-safe values -------------------------------------------------------------
+
+
+def test_unique_values_of_a_date_field_are_json_safe(server, layer):
+    """QDate values made the response unserializable."""
+    import datetime
+    import json
+
+    layer.fields.return_value.indexOf.return_value = 0
+    layer.uniqueValues.return_value = {datetime.date(2024, 1, 2), datetime.date(2023, 5, 6)}
+
+    result = server.get_unique_values("lid", "d")
+
+    assert json.dumps(result["values"]) == '["2023-05-06", "2024-01-02"]'
+
+
+class FakeGeometry:
+    def asWkt(self):
+        return "Point (1 2)"
+
+
+@pytest.mark.parametrize(
+    ("value", "expected"),
+    [(FakeGeometry(), "Point (1 2)"), (__import__("datetime").date(2024, 1, 2), "2024-01-02")],
+    ids=["geometry", "date"],
+)
+def test_evaluate_expression_result_is_json_safe(server, features, monkeypatch, value, expected):
+    monkeypatch.setattr(features, "QgsGeometry", FakeGeometry)
+    monkeypatch.setattr(features, "QgsExpressionContext", MagicMock)
+    expression = MagicMock(
+        **{"hasParserError.return_value": False, "hasEvalError.return_value": False}
+    )
+    expression.evaluate.return_value = value
+    monkeypatch.setattr(features, "QgsExpression", lambda text: expression)
+
+    assert server.evaluate_expression("x")["result"] == expected
+
+
+# --- selection --------------------------------------------------------------------
+
+
+def test_select_features_refuses_fids_and_expression_together(server, layer, plugin_handlers):
+    """fids won silently, selecting a set the caller did not filter."""
+    with pytest.raises(plugin_handlers.base.CommandError, match="not both"):
+        server.select_features("lid", expression='"a" = 1', fids=[1])
+
+    layer.selectByIds.assert_not_called()
+
+
+def test_field_calculator_rolls_back_and_drops_its_field_when_commit_fails(
+    calculator, plugin_handlers
+):
+    """The session it opened stayed open, so the next call refused to run."""
+    server, layer = calculator
+    layer.fields.return_value.indexOf.side_effect = [-1, 2]  # missing, then added
+    layer.commitChanges.return_value = False
+    layer.commitErrors.return_value = ["read-only"]
+    dp = layer.dataProvider.return_value
+    dp.addAttributes.return_value = True
+    dp.fields.return_value.indexOf.return_value = 2
+    dp.deleteAttributes.return_value = True
+
+    with pytest.raises(plugin_handlers.base.CommandError, match="read-only"):
+        server.field_calculator("lid", "new", "1")
+
+    layer.rollBack.assert_called_once()
+    dp.deleteAttributes.assert_called_once_with([2])

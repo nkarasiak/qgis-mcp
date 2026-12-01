@@ -82,9 +82,12 @@ def _client_config_registry(repo_dir):
     # checkout; on a Plugin Manager install it is the QGIS plugins directory, so
     # writing there would report success and configure nothing. Print instead.
     vscode = (
-        {"path": repo_dir / ".vscode" / "mcp.json", "key": "mcpServers"}
+        {"path": repo_dir / ".vscode" / "mcp.json", "key": "servers"}
         if _is_dev_checkout(repo_dir)
-        else {"print_only": True, "hint": "Add this to .vscode/mcp.json in your project."}
+        else {
+            "print_only": True,
+            "hint": 'Add this under "servers" in .vscode/mcp.json in your project.',
+        }
     )
 
     if sys.platform == "win32":
@@ -465,6 +468,9 @@ class MCPConfiguratorDialog(QDialog):
                 "type": "local",
                 "command": [entry["command"], *entry["args"]],
             }
+        if client == "vscode":
+            # VS Code keys its servers by "servers", not "mcpServers", and wants a type.
+            return {"type": "stdio", **entry}
         return entry
 
     def _hermes_preview_text(self, remote: bool) -> str:

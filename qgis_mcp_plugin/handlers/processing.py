@@ -249,14 +249,25 @@ class ProcessingHandlers:
             stale = self._unchanged_outputs(existing)
         if feedback.timed_out:
             raise CommandError(timeout_message)
-        failure = self._output_failure(algorithm, declared, stale, feedback)
+        failure = self._output_failure(algorithm, declared, stale, feedback, result)
         if failure:
             raise CommandError(failure)
         return result
 
-    def _output_failure(self, algorithm, declared, stale, feedback):
+    def _output_failure(self, algorithm, declared, stale, feedback, results=None):
         """Why a run that reported success did not produce its outputs, or None."""
-        missing = self._missing_outputs(algorithm, declared)
+        # A path with no extension is written with the format's default one
+        # ('out' lands as out.gpkg) and the results say where: look there too.
+        reported = {
+            declared[key].split("|", 1)[0]: value.split("|", 1)[0]
+            for key, value in (results or {}).items()
+            if isinstance(value, str) and isinstance(declared.get(key), str)
+        }
+        missing = [
+            p
+            for p in self._missing_outputs(algorithm, declared)
+            if not os.path.exists(reported.get(p, p))
+        ]
         if missing:
             return (
                 f"{algorithm} reported success but wrote no {', '.join(missing)}"
@@ -387,6 +398,11 @@ class ProcessingHandlers:
                 "result": {k: _output_value(v) for k, v in result.items()},
             }
             if load_results:
+                # The run pumps the event loop, where a finishing background job
+                # adds its own layers; they are not this run's (as in _dispatch).
+                before |= {
+                    lyr["id"] for job in self._jobs.values() for lyr in job.get("loaded_layers", ())
+                }
                 # Which layers appeared is the provider-agnostic answer: only
                 # sink/vector/raster destinations are loaded, and the name QGIS
                 # gives them is not the caller's output value.
@@ -474,6 +490,11 @@ class ProcessingHandlers:
 
         declared = dict(parameters)
         task = QgsProcessingAlgRunnerTask(alg, run_parameters, context, feedback)
+        if feedback.isCanceled():
+            # The constructor runs prepare() and cancels the task when it fails. A task
+            # cancelled before it is added never runs nor emits executed, so the job
+            # would read "running" forever: refuse it before anything is backdated.
+            raise CommandError(f"{algorithm} could not start{_error_detail(feedback)}")
         job = {
             "id": f"job{next(self._job_ids)}",
             "algorithm": algorithm,
@@ -516,7 +537,7 @@ class ProcessingHandlers:
                     "Cancelled" if cancelled else f"Processing failed{_error_detail(feedback)}"
                 )
                 return
-            failure = self._output_failure(algorithm, job["parameters"], stale, feedback)
+            failure = self._output_failure(algorithm, job["parameters"], stale, feedback, results)
             if failure:
                 job.update(state="failed", error=failure)
                 return
@@ -1215,7 +1236,7 @@ class ProcessingHandlers:
                 )
                 continue
             try:
-                feedback = _ResponsiveFeedback(min(self._PROCESSING_TIMEOUT, remaining))
+                feedback = _ResponsiveFeedback(remaining)
                 context = self._ellipsoid_context(ellipsoid, feedback)
                 r = self._run_alg(algorithm, params, feedback, context=context)
                 results.append(

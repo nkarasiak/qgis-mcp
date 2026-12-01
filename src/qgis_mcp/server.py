@@ -48,7 +48,7 @@ from mcp.types import (
 )
 from pydantic import BaseModel, Field
 
-from qgis_mcp.client import QgisMCPClient
+from qgis_mcp.client import QgisMCPClient, ResponseRejected
 from qgis_mcp.helpers import (
     BATCH_BLOCKED_COMMANDS,
     DEFAULT_HOST,
@@ -316,6 +316,10 @@ _FIRST_CONNECT_DELAYS = (1.0, 2.0, 3.0, 5.0)  # escalating backoff
 _first_connected: set[str] = set()  # instance names that have connected at least once
 
 
+class InstanceBusy(TimeoutError):
+    """_send_sync gave up waiting for the instance lock; nothing was sent."""
+
+
 def _is_refusal(exc: Exception) -> bool:
     """True when the host actively refused, i.e. nothing is listening on that port.
 
@@ -342,6 +346,7 @@ def _send_sync(
     timeout: int = TIMEOUT_DEFAULT,
     instance: str | None = None,
     retries: int | None = None,
+    lock_timeout: float | None = None,
 ) -> dict:
     """Send a command synchronously to *instance* and return the unwrapped result.
 
@@ -363,13 +368,20 @@ def _send_sync(
     ``retries`` overrides that schedule. Pass 1 for calls that must stay quick and
     have nothing to gain from waiting - listing instances, for one, where the
     whole point is a fast answer about each one's current state.
+
+    ``lock_timeout`` bounds the wait for the instance lock (default: forever);
+    past it :class:`InstanceBusy` is raised and nothing is sent.
     """
     name = resolve_instance(instance)
     last_exc: Exception | None = None
 
     max_retries, delays = _retry_schedule(retries)
 
-    with _get_instance_lock(name):
+    lock = _get_instance_lock(name)
+    if not lock.acquire(timeout=-1 if lock_timeout is None else lock_timeout):
+        raise InstanceBusy(f"Instance {name!r} is busy with another command from this server")
+    with contextlib.ExitStack() as stack:
+        stack.callback(lock.release)
         for attempt in range(max_retries):
             try:
                 qgis = get_qgis_connection(name)
@@ -379,7 +391,7 @@ def _send_sync(
             except _CONNECTION_ERRORS as exc:
                 last_exc = exc
                 _invalidate_connection(name)
-                if isinstance(exc, CommandTimeout):
+                if isinstance(exc, (CommandTimeout, ResponseRejected)):
                     # QGIS has the command and is still working on it; only the
                     # response was abandoned. Retrying would run it a second
                     # time: the layer added twice, the file written twice. A slow
@@ -450,17 +462,27 @@ async def _send(
     timeout: int = TIMEOUT_DEFAULT,
     instance: str | None = None,
     retries: int | None = None,
+    lock_timeout: float | None = None,
 ) -> dict:
-    """Send a command via asyncio.to_thread to avoid blocking the event loop."""
+    """Send a command via asyncio.to_thread to avoid blocking the event loop.
+
+    Every failure leaves as a ToolError: mcp >= 2.1 replaces any other
+    exception's text with a bare "Error executing tool <name>". The original
+    stays reachable as ``__cause__``.
+    """
     try:
-        return await asyncio.to_thread(_send_sync, command_type, params, timeout, instance, retries)
+        return await asyncio.to_thread(
+            _send_sync, command_type, params, timeout, instance, retries, lock_timeout
+        )
     except Exception as exc:
         message = str(exc)
         hint = _get_error_hint(message)
         if hint:
             logger.warning(f"Error hint added for: {message}")
-            raise ToolError(f"{message}\n\nHINT: {hint}") from exc
-        raise
+            message = f"{message}\n\nHINT: {hint}"
+        elif isinstance(exc, ToolError):
+            raise
+        raise ToolError(message) from exc
 
 
 # ---------------------------------------------------------------------------
@@ -636,7 +658,19 @@ async def _instance_identity(instance: str) -> dict[str, Any]:
     instance that answered the probe but not this is still usefully reachable.
     """
     try:
-        info = await _send("get_qgis_info", timeout=_IDENTITY_TIMEOUT, instance=instance, retries=1)
+        info = await _send(
+            "get_qgis_info",
+            timeout=_IDENTITY_TIMEOUT,
+            instance=instance,
+            retries=1,
+            lock_timeout=_IDENTITY_TIMEOUT,
+        )
+    except ToolError as exc:
+        if isinstance(exc.__cause__, InstanceBusy):
+            # A long call from this server holds the socket; it is QGIS, just busy.
+            return {"busy": True}
+        logger.warning("Could not identify instance %r: %s", instance, exc)
+        return {}
     except Exception as exc:
         logger.warning("Could not identify instance %r: %s", instance, exc)
         return {}
@@ -667,7 +701,10 @@ async def _instance_identity(instance: str) -> dict[str, Any]:
     structured_output=True,
 )
 async def list_qgis_instances(ctx: Context) -> dict[str, Any]:
-    instances = get_instances()
+    try:
+        instances = get_instances()
+    except ValueError as exc:
+        raise ToolError(str(exc)) from exc
     reachable = await asyncio.gather(
         *(
             asyncio.to_thread(_probe_instance, name, host, port)
@@ -2175,6 +2212,36 @@ async def set_project_crs(ctx: Context, crs: str, instance: str | None = None) -
 # --- Batch ---
 
 
+# Commands the plugin runs under its own deadline (default 55s, or params
+# ``timeout`` where accepted). The batch loop has no shared budget, so the socket
+# must wait for all of them in turn.
+_DEADLINE_COMMANDS = frozenset(
+    {
+        "execute_processing",
+        "execute_processing_batch",
+        "run_model",
+        "render_map_base64",
+        "zonal_statistics",
+        "spatial_join",
+    }
+)
+_PLUGIN_DEADLINE = TIMEOUT_LONG - 5
+
+
+def _batch_timeout(commands: list[dict]) -> float:
+    """Socket timeout for a batch: TIMEOUT_LONG for the quick commands, plus each deadline."""
+    total = TIMEOUT_LONG
+    for cmd in commands:
+        if cmd.get("type") not in _DEADLINE_COMMANDS:
+            continue
+        params = cmd.get("params")
+        budget = params.get("timeout") if isinstance(params, dict) else None
+        if isinstance(budget, bool) or not isinstance(budget, int | float):
+            budget = _PLUGIN_DEADLINE
+        total += max(budget, 0)
+    return total
+
+
 @mcp.tool(
     title="Batch Commands",
     description="Execute multiple commands in a single round-trip. Each command is "
@@ -2192,7 +2259,9 @@ async def batch_commands(
                 f"Command {cmd_type!r} is not allowed in batch, "
                 "call it individually so confirmation can be requested"
             )
-    return await _send("batch", {"commands": commands}, timeout=TIMEOUT_LONG, instance=instance)
+    return await _send(
+        "batch", {"commands": commands}, timeout=_batch_timeout(commands), instance=instance
+    )
 
 
 # --- Print Layouts ---

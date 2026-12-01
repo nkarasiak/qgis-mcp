@@ -206,3 +206,89 @@ def test_configurator_offers_the_same_clients_as_the_installer():
     # hermes is the one deliberate difference: install.py offers it on Windows
     # only, the dialog lists it everywhere and prints the manual steps.
     assert _configurator_dropdown_clients() - {"hermes"} == set(install.ALL_CLIENTS) - {"hermes"}
+
+
+# ── review fixes ────────────────────────────────────────────────────────────
+
+
+def _only(monkeypatch, name, info):
+    monkeypatch.setattr(install, "_client_registry", lambda: {name: info})
+
+
+def test_vscode_entry_goes_under_servers_with_a_type(tmp_path, monkeypatch):
+    """VS Code's .vscode/mcp.json reads "servers"; under "mcpServers" it was ignored."""
+    vscode = install._client_registry()["vscode"]
+    _only(monkeypatch, "vscode", {**vscode, "path": tmp_path / "mcp.json"})
+
+    install.configure_client("vscode", remote=True)
+
+    config = json.loads((tmp_path / "mcp.json").read_text(encoding="utf-8"))
+    assert config == {"servers": {"qgis": {"type": "stdio", **install._remote_entry()}}}
+
+
+def test_unconfigure_vscode_also_removes_the_old_mcpservers_entry(tmp_path, monkeypatch):
+    path = tmp_path / "mcp.json"
+    old = {"mcpServers": {"qgis": {"command": "uvx"}}, "servers": {"other": {"command": "x"}}}
+    path.write_text(json.dumps(old), encoding="utf-8")
+    _only(monkeypatch, "vscode", {**install._client_registry()["vscode"], "path": path})
+
+    install.unconfigure_client("vscode")
+
+    assert json.loads(path.read_text(encoding="utf-8")) == {"servers": {"other": {"command": "x"}}}
+
+
+def test_write_json_writes_through_a_symlink_and_keeps_the_mode(tmp_path):
+    real = tmp_path / "dotfiles" / "mcp.json"
+    real.parent.mkdir()
+    real.write_text("{}", encoding="utf-8")
+    real.chmod(0o600)
+    link = tmp_path / "mcp.json"
+    link.symlink_to(real)
+
+    install._write_json(link, {"a": 1})
+
+    assert link.is_symlink()
+    assert json.loads(real.read_text(encoding="utf-8")) == {"a": 1}
+    assert real.stat().st_mode & 0o777 == 0o600
+
+
+def test_read_json_accepts_a_utf8_bom(tmp_path):
+    path = tmp_path / "c.json"
+    path.write_bytes(b'\xef\xbb\xbf{"mcpServers": {}}')
+    assert install._read_json(path) == {"mcpServers": {}}
+
+
+def test_a_non_object_config_is_skipped_not_fatal(tmp_path, monkeypatch, capsys):
+    """A top-level list raised AttributeError, which _do_clients does not catch."""
+    path = tmp_path / "c.json"
+    path.write_text("[1]", encoding="utf-8")
+    _only(monkeypatch, "cursor", {"path": path, "key": "mcpServers"})
+    args = argparse.Namespace(uninstall=False, non_interactive=True, remote=True)
+
+    install._do_clients(args, ["cursor"])
+
+    assert "Skipped cursor" in capsys.readouterr().out
+    assert path.read_text(encoding="utf-8") == "[1]"
+
+
+def test_unconfigure_ignores_a_string_under_the_key(tmp_path, monkeypatch):
+    path = tmp_path / "c.json"
+    path.write_text(json.dumps({"mcpServers": "qgis"}), encoding="utf-8")
+    _only(monkeypatch, "cursor", {"path": path, "key": "mcpServers"})
+
+    install.unconfigure_client("cursor")
+
+    assert json.loads(path.read_text(encoding="utf-8")) == {"mcpServers": "qgis"}
+
+
+def test_jsonc_keeps_a_trailing_comma_pattern_inside_strings():
+    text = '{"a": "x, }", // c\n "b": [1, "y,]",], }'
+    assert json.loads(install._jsonc_to_json(text)) == {"a": "x, }", "b": [1, "y,]"]}
+
+
+def test_configurator_writes_vscode_under_servers_with_a_type():
+    # Same bug as install.py's: the dialog wrote "mcpServers", which VS Code ignores.
+    src = (Path(__file__).parent.parent / "qgis_mcp_plugin" / "configurator.py").read_text()
+    assert '"mcp.json", "key": "servers"}' in src
+    assert 'if client == "vscode":\n            # VS Code keys' in src
+    assert 'return {"type": "stdio", **entry}' in src

@@ -33,6 +33,8 @@ BATCH_BLOCKED_COMMANDS = frozenset(
         "rollback_edits",
         "execute_connection_sql",
         "import_layer_to_connection",
+        "delete_field",
+        "remove_layout",
     }
 )
 
