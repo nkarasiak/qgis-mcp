@@ -21,7 +21,7 @@ about=Socket server plugin that exposes QGIS operations to LLMs through the
     - Non-blocking TCP socket server with length-prefixed framing
     - Toolbar button with port configuration dropdown
 
-version=0.15.4
+version=0.15.5
 author=Nicolas Karasiak
 email=nicart@gmail.com
 tags=mcp,ai,claude,llm,automation,socket,remote
@@ -33,7 +33,9 @@ category=Plugins
 icon=icons/icon.png
 experimental=False
 deprecated=False
-changelog=0.15.4 : Fixes from a full code review: saved database passwords no longer
+changelog=0.15.5 : Locked dependencies refreshed (mcp 1.30, starlette 1.10, cryptography,
+    pyjwt, python-multipart...): pip-audit now reports no advisories (#59).
+    0.15.4 : Fixes from a full code review: saved database passwords no longer
     leak in errors, no more credentials dialog freezing QGIS (#37), execute_code
     timeouts and exit() are contained, QGIS 4 field types, IPv6 hosts, VS Code setup.
     0.15.3 : Models: '=$area' style formulas are evaluated per feature (#56),
