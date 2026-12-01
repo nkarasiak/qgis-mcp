@@ -18,6 +18,7 @@ import os
 import secrets
 import shutil
 import socket
+import time
 import traceback
 from collections import deque
 from typing import ClassVar
@@ -60,6 +61,9 @@ from .wire import (
     OutboundBuffer,
     OutboundOverflow,
     allowed_commands,
+    append_audit,
+    audit_line,
+    audit_log_path,
     frame,
     token_required,
 )
@@ -604,6 +608,7 @@ class QgisMCPServer(
                 QgsMessageLog.logMessage(
                     "Rejected command with missing/invalid token", self.LOG_TAG, MSG_WARNING
                 )
+                self._audit(command.get("type"), "auth_failed", time.monotonic())
                 return {
                     "status": "error",
                     "message": AUTH_FAILED_MESSAGE,
@@ -643,7 +648,45 @@ class QgisMCPServer(
         return entry
 
     def _dispatch(self, command):
-        """Dispatch an already-authenticated command to its handler."""
+        """Dispatch an already-authenticated command, and audit it.
+
+        Batch entries come back through here, so each gets its own audit line
+        (the batch gets one too).
+        """
+        started = time.monotonic()
+        response = self._dispatch_command(command)
+        cmd_type = command.get("type")
+        if response.get("status") == "success":
+            result = response.get("result")
+            # execute_code reports a script that raised as a success.
+            failed = isinstance(result, dict) and result.get("executed") is False
+            outcome = "error" if failed else "success"
+        else:
+            known = isinstance(cmd_type, str) and cmd_type in COMMANDS
+            restricted = self._allowed is not None and known and cmd_type not in self._allowed
+            outcome = "refused" if restricted else "error"
+        self._audit(cmd_type, outcome, started)
+        return response
+
+    # Path the last audit write failed on, so the QGIS log says so once, not per call.
+    _audit_failed_path = None
+
+    def _audit(self, cmd_type, outcome, started):
+        """Append one line to QGIS_MCP_AUDIT_LOG, if set. Never raises."""
+        path = audit_log_path(os.environ)
+        if path is None:
+            return
+        error = append_audit(path, audit_line(cmd_type, outcome, time.monotonic() - started))
+        if error is None:
+            self._audit_failed_path = None
+        elif self._audit_failed_path != path:
+            self._audit_failed_path = path
+            QgsMessageLog.logMessage(
+                f"Could not write the audit log {path}: {error}", self.LOG_TAG, MSG_WARNING
+            )
+
+    def _dispatch_command(self, command):
+        """Run an already-authenticated command through its handler."""
         try:
             cmd_type = command.get("type")
             params = command.get("params", {})

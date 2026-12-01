@@ -8,7 +8,10 @@ side. Must stay importable on Python 3.9 (QGIS 3.28 ships it).
 from __future__ import annotations
 
 import errno
+import json
+import os
 import struct
+import time
 
 HEADER_STRUCT = struct.Struct(">I")  # 4-byte big-endian uint32 length prefix
 RECV_CHUNK_SIZE = 65536
@@ -139,6 +142,56 @@ def allowed_commands(environ, known=None):
     return frozenset(
         (READ_ONLY_COMMANDS | {"batch"} | lists["QGIS_MCP_ALLOW"]) - lists["QGIS_MCP_DENY"]
     )
+
+
+# Audit log (QGIS_MCP_AUDIT_LOG): one JSON line per command, written by the
+# plugin. Time, command name, outcome and duration only - never parameters or
+# results - so the file holds no project data and can be kept.
+AUDIT_MAX_BYTES = 5 * 1024 * 1024
+_MAX_AUDIT_NAME = 64
+
+
+def audit_log_path(environ):
+    """Where to append audit lines, or None when QGIS_MCP_AUDIT_LOG is unset."""
+    raw = environ.get("QGIS_MCP_AUDIT_LOG", "").strip()
+    return os.path.expanduser(raw) if raw else None
+
+
+def audit_line(command, outcome, seconds, when=None):
+    """One audit record as a JSON line (no trailing newline).
+
+    *command* comes off the socket, so anything that is not a short string is
+    recorded as ``<invalid>``; JSON encoding keeps a crafted name on one line.
+    """
+    if not isinstance(command, str) or len(command) > _MAX_AUDIT_NAME:
+        command = "<invalid>"
+    return json.dumps(
+        {
+            "ts": time.strftime("%Y-%m-%dT%H:%M:%S%z", time.localtime(when)),
+            "command": command,
+            "outcome": outcome,
+            "ms": max(0, int(seconds * 1000)),
+        }
+    )
+
+
+def append_audit(path, line, max_bytes=AUDIT_MAX_BYTES):
+    """Append *line*, moving a file past *max_bytes* to ``<path>.1`` first.
+
+    Returns the OSError instead of raising it: a full disk or a read-only
+    folder must never fail the command being audited.
+    """
+    try:
+        folder = os.path.dirname(path)
+        if folder:
+            os.makedirs(folder, exist_ok=True)
+        if os.path.exists(path) and os.path.getsize(path) > max_bytes:
+            os.replace(path, path + ".1")
+        with open(path, "a", encoding="utf-8") as fh:
+            fh.write(line + "\n")
+    except OSError as exc:
+        return exc
+    return None
 
 
 def token_required(environ):
