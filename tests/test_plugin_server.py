@@ -248,3 +248,10 @@ def test_restricted_mode_refuses_before_the_command_runs(server, monkeypatch):
     results = server.batch(commands=[{"type": "ping"}, {"type": "get_layers"}])
     assert [r["status"] for r in results] == ["success", "error"]
     assert not called
+
+
+def test_required_token_refuses_to_start_without_one(server, monkeypatch):
+    monkeypatch.setenv("QGIS_MCP_REQUIRE_TOKEN", "1")
+    monkeypatch.delenv("QGIS_MCP_TOKEN", raising=False)
+    assert server.start() is False
+    assert "QGIS_MCP_TOKEN" in server.start_error

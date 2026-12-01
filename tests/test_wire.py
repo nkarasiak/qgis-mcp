@@ -228,6 +228,21 @@ def test_plugin_and_client_restriction_policies_match(env):
     assert outcome(wire.allowed_commands) == outcome(protocol.allowed_commands)
 
 
+@pytest.mark.parametrize(
+    "env",
+    [
+        {},
+        {"QGIS_MCP_REQUIRE_TOKEN": "1"},
+        {"QGIS_MCP_REQUIRE_TOKEN": "no"},
+        {"QGIS_MCP_MODE": "restricted"},
+    ],
+)
+def test_token_requirement_matches_and_restricted_implies_it(env):
+    assert wire.token_required(env) == protocol.token_required(env)
+    assert wire.token_required({"QGIS_MCP_MODE": "restricted"})
+    assert not wire.token_required({})
+
+
 def test_restricted_mode_is_read_only_plus_batch_and_never_silent():
     allowed = wire.allowed_commands({"QGIS_MCP_MODE": "restricted"})
     assert allowed == wire.READ_ONLY_COMMANDS | {"batch"}

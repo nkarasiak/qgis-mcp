@@ -61,6 +61,7 @@ from .wire import (
     OutboundOverflow,
     allowed_commands,
     frame,
+    token_required,
 )
 
 # Returned by execute_command on a rejected token, and matched in
@@ -285,6 +286,14 @@ class QgisMCPServer(
         # accident, so it requires an explicit token.
         is_loopback = str(self.host).lower() in self._LOOPBACK_HOSTS
         has_token = bool(os.environ.get("QGIS_MCP_TOKEN", "").strip())
+        if token_required(os.environ) and not has_token:
+            self.start_error = (
+                "QGIS_MCP_REQUIRE_TOKEN (or QGIS_MCP_MODE=restricted) needs a token: "
+                "set QGIS_MCP_TOKEN in QGIS and in the MCP server."
+            )
+            QgsMessageLog.logMessage(self.start_error, self.LOG_TAG, MSG_CRITICAL)
+            self.running = False
+            return False
         if not is_loopback and not has_token:
             self.start_error = (
                 f"Refusing to bind {self.host}: a non-loopback address exposes "

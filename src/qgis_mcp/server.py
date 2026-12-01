@@ -63,7 +63,7 @@ from qgis_mcp.helpers import (
     make_project_response,
     make_render_response,
 )
-from qgis_mcp.protocol import allowed_commands
+from qgis_mcp.protocol import allowed_commands, token_required
 
 
 def _setup_logging() -> logging.Logger:
@@ -3284,6 +3284,11 @@ try:
     _allowed_commands = allowed_commands(os.environ)
 except ValueError as exc:
     raise SystemExit(str(exc)) from exc
+if token_required(os.environ) and not os.environ.get("QGIS_MCP_TOKEN", "").strip():
+    raise SystemExit(
+        "QGIS_MCP_REQUIRE_TOKEN (or QGIS_MCP_MODE=restricted) needs QGIS_MCP_TOKEN "
+        "set here and in QGIS."
+    )
 if _tool_mode == "compound":
     if _allowed_commands is not None:
         # A compound tool groups commands, so it cannot be filtered per command.

@@ -141,6 +141,15 @@ def allowed_commands(environ, known=None):
     )
 
 
+def token_required(environ):
+    """Whether a token is mandatory even on loopback: QGIS_MCP_REQUIRE_TOKEN, or restricted mode.
+
+    Mirrored in qgis_mcp_plugin.wire / qgis_mcp.protocol; a test pins the copies.
+    """
+    flag = environ.get("QGIS_MCP_REQUIRE_TOKEN", "").strip().lower() in ("1", "true", "yes", "on")
+    return flag or environ.get("QGIS_MCP_MODE", "").strip().lower() == "restricted"
+
+
 # Errnos meaning "socket buffer full, try again later" rather than a real error.
 _WOULD_BLOCK = frozenset({errno.EAGAIN, errno.EWOULDBLOCK})
 
