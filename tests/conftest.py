@@ -7,6 +7,12 @@ import uuid
 from pathlib import Path
 from unittest.mock import AsyncMock, MagicMock, patch
 
+# The MCP server attaches its rotating file handler when the module is imported, and
+# defaults to the user's own log (~/.local/share/qgis-mcp/server.log). Turn file logging
+# off before anything imports it, so the suite's fake instances and refused connections
+# never land in that file. Subprocesses spawned by tests inherit the setting.
+os.environ["QGIS_MCP_LOG_FILE"] = ""
+
 import pytest
 from mcp_compat import make_mcp_error
 
