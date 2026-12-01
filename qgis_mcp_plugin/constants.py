@@ -36,6 +36,18 @@ def env_port():
     return port
 
 
+def hide_token_from_process_environment():
+    """Remove QGIS_MCP_TOKEN from the process environment, keeping os.environ.
+
+    QGIS's ``env()`` expression function reads the process environment, so a
+    caller could read the token back with ``env('QGIS_MCP_TOKEN')``.
+    ``os.unsetenv`` clears that copy but not ``os.environ``, which the auth gate
+    keeps reading (and which a plugin reload finds again).
+    """
+    if "QGIS_MCP_TOKEN" in os.environ and hasattr(os, "unsetenv"):
+        os.unsetenv("QGIS_MCP_TOKEN")
+
+
 # The plugin package directory - where metadata.txt and icons/ live. Anchored
 # here rather than on each module's own ``__file__`` so a module inside a
 # subpackage (``handlers/``) still resolves them correctly.

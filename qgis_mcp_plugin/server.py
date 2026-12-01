@@ -32,6 +32,7 @@ from .constants import (
     DEFAULT_PORT,
     MAX_PATH_LENGTH,
     MAX_VERSION_LENGTH,
+    hide_token_from_process_environment,
     plugin_version,
 )
 from .errors import CommandError
@@ -260,6 +261,8 @@ class QgisMCPServer(
         """Start the server"""
         self.running = True
         self.start_error = None
+        # After this, only os.environ holds the token (see the helper docstring).
+        hide_token_from_process_environment()
 
         # Refuse to expose an unauthenticated execute_code endpoint beyond this
         # machine. On loopback the token is advisory (a same-user process can

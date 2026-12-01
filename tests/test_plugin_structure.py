@@ -251,3 +251,21 @@ def test_the_journal_leaves_out_exactly_the_read_only_commands():
         if isinstance(node, ast.Assign) and node.targets[0].id == "UNRECORDED_COMMANDS"
     )
     assert unrecorded - bookkeeping == _commands_of_read_only_tools()
+
+
+def test_token_hidden_from_process_environment_but_not_os_environ(plugin_handlers, monkeypatch):
+    """QGIS's env() reads the process environment; the auth gate reads os.environ."""
+    import ctypes
+    import os
+
+    from qgis_mcp_plugin.constants import hide_token_from_process_environment
+
+    if os.name != "posix":
+        return
+    monkeypatch.setenv("QGIS_MCP_TOKEN", "s3cret")
+    libc = ctypes.CDLL(None)
+    libc.getenv.restype = ctypes.c_char_p
+    assert libc.getenv(b"QGIS_MCP_TOKEN") == b"s3cret"
+    hide_token_from_process_environment()
+    assert libc.getenv(b"QGIS_MCP_TOKEN") is None
+    assert os.environ["QGIS_MCP_TOKEN"] == "s3cret"
