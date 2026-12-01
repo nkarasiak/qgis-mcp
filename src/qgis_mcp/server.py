@@ -3280,8 +3280,17 @@ async def set_layer_order(ctx: Context, layer_ids: list[str], instance: str | No
 # ---------------------------------------------------------------------------
 
 _tool_mode = os.environ.get("QGIS_MCP_TOOL_MODE", "granular")
+# Tools whose command differs from their name; list_qgis_instances sends none.
+_tool_commands = {"render_map": "render_map_base64", "batch_commands": "batch"}
+# The commands the granular tools send: what QGIS_MCP_ALLOW=* stands for, and
+# what a name in QGIS_MCP_ALLOW / QGIS_MCP_DENY is checked against.
+_known_commands = {
+    _tool_commands.get(_name, _name)
+    for _name in mcp._tool_manager._tools
+    if _name != "list_qgis_instances"
+}
 try:
-    _allowed_commands = allowed_commands(os.environ)
+    _allowed_commands = allowed_commands(os.environ, _known_commands)
 except ValueError as exc:
     raise SystemExit(str(exc)) from exc
 if token_required(os.environ) and not os.environ.get("QGIS_MCP_TOKEN", "").strip():
@@ -3321,8 +3330,6 @@ if _tool_mode == "compound":
 
 
 if _allowed_commands is not None:
-    # Tools whose command differs from their name; list_qgis_instances sends none.
-    _tool_commands = {"render_map": "render_map_base64", "batch_commands": "batch"}
     for _name in list(mcp._tool_manager._tools):
         if (
             _name != "list_qgis_instances"
