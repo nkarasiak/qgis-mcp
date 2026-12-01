@@ -61,6 +61,8 @@ from .wire import (
     OutboundOverflow,
     allowed_commands,
     frame,
+    read_cap_refusal,
+    read_caps,
     token_required,
 )
 
@@ -261,6 +263,8 @@ class QgisMCPServer(
 
     # None = unrestricted; else the commands QGIS_MCP_MODE=restricted allows.
     _allowed = None
+    # (most rows, largest image side) one call may return; None = no cap.
+    _read_caps = (None, None)
 
     def start(self):
         """Start the server"""
@@ -269,9 +273,10 @@ class QgisMCPServer(
         # After this, only os.environ holds the token (see the helper docstring).
         hide_token_from_process_environment()
 
-        # A bad restriction is a refusal to start, never an open server.
+        # A bad restriction or read cap is a refusal to start, never an open server.
         try:
             self._allowed = allowed_commands(os.environ, COMMANDS)
+            self._read_caps = read_caps(os.environ)
         except ValueError as exc:
             self.start_error = str(exc)
             QgsMessageLog.logMessage(self.start_error, self.LOG_TAG, MSG_CRITICAL)
@@ -700,6 +705,22 @@ class QgisMCPServer(
                         f"Bad parameters: {message}", self.LOG_TAG, MSG_WARNING
                     )
                     return {"status": "error", "message": message}
+
+            # After the parameters are known good, before anything runs. May fill
+            # in a left-out limit or image size whose default is above its cap.
+            refusal = read_cap_refusal(
+                cmd_type,
+                params,
+                {
+                    name: p.default
+                    for name, p in signature.parameters.items()
+                    if p.default is not inspect.Parameter.empty
+                },
+                self._read_caps,
+            )
+            if refusal is not None:
+                QgsMessageLog.logMessage(f"Refused: {refusal}", self.LOG_TAG, MSG_WARNING)
+                return {"status": "error", "message": refusal}
 
             # Copied before the call: handlers may rewrite what they are given
             # (runAndLoadResults turns output paths into layer definitions).

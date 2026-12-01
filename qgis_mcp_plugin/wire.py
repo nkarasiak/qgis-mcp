@@ -141,6 +141,77 @@ def allowed_commands(environ, known=None):
     )
 
 
+# Read caps (QGIS_MCP_MAX_ROWS, QGIS_MCP_MAX_IMAGE_SIDE): off unless set. They
+# bound what one call can hand the client, whatever the client asks for.
+# Commands whose `limit` says how many rows of data come back.
+ROW_LIMITED_COMMANDS = frozenset(
+    {
+        "execute_connection_sql",
+        "execute_sql",
+        "get_layer_features",
+        "get_unique_values",
+        "identify_features",
+    }
+)
+# Commands whose `width` and `height` size the image that comes back.
+IMAGE_SIZED_COMMANDS = frozenset({"render_map_base64"})
+
+
+def _cap(environ, name):
+    raw = environ.get(name, "").strip()
+    if not raw:
+        return None
+    try:
+        value = int(raw)
+    except ValueError:
+        value = 0
+    if value < 1:
+        raise ValueError(f"{name}={raw!r} is not a whole number above 0")
+    return value
+
+
+def read_caps(environ):
+    """(most rows, largest image side) a call may return; None where no cap is set.
+
+    Raises ValueError for a value that is not a whole number above 0, so a typo
+    is a refusal to start rather than a cap silently not applied.
+    """
+    return _cap(environ, "QGIS_MCP_MAX_ROWS"), _cap(environ, "QGIS_MCP_MAX_IMAGE_SIDE")
+
+
+def _within(value, low, high):
+    return isinstance(value, int) and not isinstance(value, bool) and low <= value <= high
+
+
+def read_cap_refusal(cmd_type, params, defaults, caps):
+    """Why this call would return more than the caps allow, else None.
+
+    A value the caller passed above a cap is refused, not trimmed: a caller who
+    asked for 500 rows and silently got 100 would take them for all of them.
+    A negative limit is refused too, since -1 means "no limit" to QGIS. A
+    parameter the caller left out whose default is above the cap is set to the
+    cap in *params* (get_unique_values defaults to 1000 rows, render_map to
+    800 px wide), so a call that asks for nothing in particular still runs.
+    *defaults* maps the handler's parameter names to their default values.
+    """
+    max_rows, max_side = caps
+    checks = []
+    if max_rows is not None and cmd_type in ROW_LIMITED_COMMANDS:
+        checks.append(("limit", 0, max_rows, "QGIS_MCP_MAX_ROWS"))
+    if max_side is not None and cmd_type in IMAGE_SIZED_COMMANDS:
+        checks += [(name, 1, max_side, "QGIS_MCP_MAX_IMAGE_SIDE") for name in ("width", "height")]
+    for name, low, high, setting in checks:
+        if name in params:
+            if not _within(params[name], low, high):
+                return (
+                    f"{cmd_type}: {name} must be a whole number from {low} to {high} "
+                    f"({setting} caps it); got {params[name]!r}"
+                )
+        elif not _within(defaults.get(name), low, high):
+            params[name] = high
+    return None
+
+
 def token_required(environ):
     """Whether a token is mandatory even on loopback: QGIS_MCP_REQUIRE_TOKEN, or restricted mode.
 

@@ -183,6 +183,16 @@ class SystemHandlers:
                 }
             )
 
+        max_rows, max_side = self._read_caps
+        if max_rows is not None or max_side is not None:
+            checks.append(
+                {
+                    "name": "read_caps",
+                    "status": "ok",
+                    "detail": {"max_rows": max_rows, "max_image_side": max_side},
+                }
+            )
+
         # 3b. Which MCP server versions have talked to this plugin. The client
         # adds its own comparison (version_match), but reporting it from the
         # plugin's side covers several clients on one QGIS, where only some are
