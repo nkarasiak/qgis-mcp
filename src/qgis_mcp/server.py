@@ -2102,7 +2102,7 @@ async def set_layer_labeling(
     description="Report labels QGIS placed and labels it dropped due to collisions or obstacles, "
     "without modifying the project or exporting anything. Inspects either the map canvas "
     "(layout_name=None) or a print layout's map item (layout_name set, optional map_item_id "
-    "defaulting to the first map item). Layout mode defaults dpi to the layout's export "
+    "defaulting to the largest map item). Layout mode defaults dpi to the layout's export "
     "resolution (typically 300); canvas mode keeps the live canvas DPI unless dpi or "
     "width+height (e.g. matching render_map at 96 dpi) are passed. Optional layer_ids filters "
     "the reported layers while keeping all other layers in the render so cross-layer collisions "

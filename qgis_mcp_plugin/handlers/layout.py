@@ -106,6 +106,15 @@ class LayoutHandlers:
             raise CommandError(f"Map item not found in layout: {map_item_id}")
         return maps[0] if maps else None
 
+    def _largest_layout_map(self, layout, area_of):
+        """The map item with the largest *area_of(item)*, ties going to the first.
+
+        A better default than the first map item for tools that inspect what a
+        layout shows: insets and locator maps often come first in item order.
+        """
+        maps = [it for it in layout.items() if isinstance(it, QgsLayoutItemMap)]
+        return max(maps, key=area_of) if maps else None
+
     @command
     def get_layout_info(self, layout_name, **kwargs):
         """List items in a print layout (type, id, position, size)."""
