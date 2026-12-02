@@ -55,6 +55,7 @@ READ_ONLY_COMMANDS = frozenset(
         "get_canvas_screenshot",
         "get_edit_status",
         "get_field_statistics",
+        "get_label_diagnostics",
         "get_layer_crs",
         "get_layer_extent",
         "get_layer_features",

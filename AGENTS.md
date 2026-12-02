@@ -12,7 +12,7 @@ The system has two components that communicate over a TCP socket (default `local
 
    **Adding a command:** write the method on the mixin for its domain, decorate it with `@command` from `registry`, and add the matching `@mcp.tool` in `src/qgis_mcp/server.py`. There is no dispatch table to update - `@command` registers the name and `_dispatch` resolves it. `tests/test_plugin_structure.py` enforces both directions of that parity, plus the rule that `handlers/` modules import package-root modules with `..` and never import each other.
 
-2. **MCP Server** (`src/qgis_mcp/server.py`) - Runs outside QGIS as a standalone Python process. Uses `FastMCP` from the `mcp` library to expose QGIS operations as MCP tools, resources, and prompts. A `_send()` helper unwraps the response envelope and raises on errors. All 125 tools are `async` with `title=` for human-readable names. Uses `ToolAnnotations` for read-only/destructive/idempotent hints. Long-running tools use `ctx.info()` for MCP logging. Destructive tools call `_confirm_destructive`, which only elicits when asked to (see `QGIS_MCP_AUTO_CONFIRM` below). An optional compound tool mode (`src/qgis_mcp/compound_tools.py`) groups tools into 27 compound tools for reduced schema overhead.
+2. **MCP Server** (`src/qgis_mcp/server.py`) - Runs outside QGIS as a standalone Python process. Uses `FastMCP` from the `mcp` library to expose QGIS operations as MCP tools, resources, and prompts. A `_send()` helper unwraps the response envelope and raises on errors. All 126 tools are `async` with `title=` for human-readable names. Uses `ToolAnnotations` for read-only/destructive/idempotent hints. Long-running tools use `ctx.info()` for MCP logging. Destructive tools call `_confirm_destructive`, which only elicits when asked to (see `QGIS_MCP_AUTO_CONFIRM` below). An optional compound tool mode (`src/qgis_mcp/compound_tools.py`) groups tools into 27 compound tools for reduced schema overhead.
 
 **Data flow:** Claude → MCP Server (FastMCP) → TCP socket → QGIS Plugin (QTimer loop) → PyQGIS API → response back through socket.
 
@@ -49,7 +49,7 @@ uv run --no-sync pytest tests/ -v
 | `QGIS_MCP_TRANSPORT` | `stdio` | MCP transport: `stdio` or `streamable-http` |
 | `QGIS_MCP_LOG_FILE` | `~/.local/share/qgis-mcp/server.log` | Log file path (empty to disable file logging) |
 | `QGIS_MCP_LOG_LEVEL` | `INFO` | File log level (`DEBUG`, `INFO`, `WARNING`, `ERROR`) |
-| `QGIS_MCP_TOOL_MODE` | `granular` | Tool registration mode: `granular` (125 tools) or `compound` (27 grouped tools) |
+| `QGIS_MCP_TOOL_MODE` | `granular` | Tool registration mode: `granular` (126 tools) or `compound` (27 grouped tools) |
 | `QGIS_MCP_MODE` | _(unset)_ | `restricted` allows only the read-only commands (plus `batch`, whose entries are checked one by one). Set it for QGIS (the plugin enforces it in `_dispatch`, before the signature check; an unknown command stays refused) and for the MCP server (it drops the refused tools; `list_qgis_instances` stays). Another value, or `QGIS_MCP_ALLOW`/`QGIS_MCP_DENY` without it, refuses to start rather than run unrestricted. Not supported with compound tool mode (#63). |
 | `QGIS_MCP_REQUIRE_TOKEN` | _(unset)_ | `1`/`true`/`yes`/`on` makes a token mandatory even on loopback, and restricted mode implies it. Without `QGIS_MCP_TOKEN` the plugin refuses to start (`start_error`) and the MCP server exits at launch (`token_required()`, mirrored in `wire.py` and `protocol.py`) (#63). |
 | `QGIS_MCP_ALLOW`, `QGIS_MCP_DENY` | _(unset)_ | Comma-separated command names added to / removed from the restricted preset. `QGIS_MCP_ALLOW=*` stands for every command (the plugin's `COMMANDS`; on the server, the commands its granular tools send), so `QGIS_MCP_DENY` alone says what is refused. A name that is not a command makes the plugin refuse to start. The preset is `wire.READ_ONLY_COMMANDS`, mirrored in `protocol.py`; `allowed_commands()` exists in both and a test pins them equal. `diagnose` reports a `restricted_mode` check. |
@@ -59,7 +59,7 @@ uv run --no-sync pytest tests/ -v
 
 ## MCP Tools, Resources, Prompts, Protocol Features
 
-See the `qgis-mcp-tools` skill (`.claude/skills/qgis-mcp-tools/SKILL.md`) for the full tool table (125 tools), MCP resources, prompts, and protocol features (logging, elicitation, completions, annotations, compound mode).
+See the `qgis-mcp-tools` skill (`.claude/skills/qgis-mcp-tools/SKILL.md`) for the full tool table (126 tools), MCP resources, prompts, and protocol features (logging, elicitation, completions, annotations, compound mode).
 
 ## Key Details
 

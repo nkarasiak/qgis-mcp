@@ -11,6 +11,7 @@ from qgis.core import (
     QgsCoordinateTransform,
     QgsCsException,
     QgsLayoutExporter,
+    QgsLayoutMeasurementConverter,
     QgsLayoutPoint,
     QgsLayoutSize,
     QgsMapRendererParallelJob,
@@ -21,10 +22,17 @@ from qgis.core import (
     QgsRectangle,
     QgsVectorSimplifyMethod,
 )
-from qgis.PyQt.QtCore import QBuffer, QByteArray, QEventLoop, QSize, QTimer
+from qgis.PyQt.QtCore import QBuffer, QByteArray, QEventLoop, QSize, QSizeF, QTimer
 from qgis.PyQt.QtGui import QColor, QImage
 
-from ..compat import IODEVICE_WRITEONLY, LAYOUT_SUCCESS, SIMPLIFY_ANTIALIAS, SIMPLIFY_GEOMETRY
+from ..compat import (
+    IODEVICE_WRITEONLY,
+    LABELING_COLLECT_UNPLACED,
+    LAYOUT_SUCCESS,
+    LAYOUT_UNIT_PIXELS,
+    SIMPLIFY_ANTIALIAS,
+    SIMPLIFY_GEOMETRY,
+)
 from ..errors import CommandError
 from ..registry import command
 
@@ -84,28 +92,58 @@ class CanvasHandlers:
 
     _RENDER_TIMEOUT = 55  # seconds (below MCP's 60s TIMEOUT_LONG)
 
+    def _clone_canvas_settings(self):
+        """Clone the live canvas QgsMapSettings without mutating it.
+
+        Reproduces what the user sees: visible layers only, canvas/custom draw
+        order, destination CRS, transform context, labeling, style overrides and
+        temporal state. Rebuilding from QgsProject.mapLayers() renders hidden
+        layers in registry order and can cover overlays (issue #21).
+        """
+        canvas = self.iface.mapCanvas()
+        src = canvas.mapSettings()
+        try:
+            ms = QgsMapSettings(src)  # copy constructor (preferred)
+        except Exception:
+            # Fallback if the copy constructor is unavailable on this QGIS:
+            # at minimum honour visibility, draw order, CRS and transform.
+            ms = QgsMapSettings()
+            ms.setLayers(src.layers())
+            ms.setDestinationCrs(src.destinationCrs())
+            ms.setTransformContext(QgsProject.instance().transformContext())
+        ms.setExtent(canvas.extent())
+        return ms
+
+    def _run_render_job(self, map_settings):
+        """Run a QgsMapRendererParallelJob with a non-blocking timeout."""
+        render = QgsMapRendererParallelJob(map_settings)
+
+        # Use QEventLoop + QTimer for non-blocking wait with timeout.
+        # Keeps Qt event loop alive and allows cancellation.
+        loop = QEventLoop()
+        timed_out = []
+        render.finished.connect(loop.quit)
+
+        timeout_timer = QTimer()
+        timeout_timer.setSingleShot(True)
+        timeout_timer.timeout.connect(lambda: (timed_out.append(True), loop.quit()))
+        timeout_timer.start(self._RENDER_TIMEOUT * 1000)
+
+        render.start()
+        loop.exec()
+
+        timeout_timer.stop()
+        if timed_out:
+            render.cancelWithoutBlocking()
+            render.waitForFinished()
+            raise CommandError(f"Render timed out after {self._RENDER_TIMEOUT}s")
+        return render
+
     @command
     def render_map_base64(self, width=800, height=600, path=None, **kwargs):
         """Render the map and return base64-encoded PNG data."""
         try:
-            canvas = self.iface.mapCanvas()
-            # Clone the canvas settings so the render reproduces what the user
-            # sees: visible layers only, canvas/custom draw order, destination
-            # CRS, transform context, labeling, style overrides and temporal
-            # state. Rebuilding from the project registry
-            # (QgsProject.mapLayers()) renders hidden layers in registry order
-            # and can place an opaque hidden layer over the overlays (issue #21).
-            src = canvas.mapSettings()
-            try:
-                ms = QgsMapSettings(src)  # copy constructor (preferred)
-            except Exception:
-                # Fallback if the copy constructor is unavailable on this QGIS:
-                # at minimum honour visibility, draw order, CRS and transform.
-                ms = QgsMapSettings()
-                ms.setLayers(src.layers())
-                ms.setDestinationCrs(src.destinationCrs())
-                ms.setTransformContext(QgsProject.instance().transformContext())
-            ms.setExtent(canvas.extent())
+            ms = self._clone_canvas_settings()
             ms.setOutputSize(QSize(width, height))
             # The canvas's settings carry the screen's pixel ratio: on a 2x
             # display an 800x600 request came back 1600x1200.
@@ -121,28 +159,7 @@ class CanvasHandlers:
             simplify.setForceLocalOptimization(True)
             ms.setSimplifyMethod(simplify)
 
-            render = QgsMapRendererParallelJob(ms)
-
-            # Use QEventLoop + QTimer for non-blocking wait with timeout.
-            # Keeps Qt event loop alive and allows cancellation.
-            loop = QEventLoop()
-            timed_out = []
-            render.finished.connect(loop.quit)
-
-            timeout_timer = QTimer()
-            timeout_timer.setSingleShot(True)
-            timeout_timer.timeout.connect(lambda: (timed_out.append(True), loop.quit()))
-            timeout_timer.start(self._RENDER_TIMEOUT * 1000)
-
-            render.start()
-            loop.exec()
-
-            timeout_timer.stop()
-            if timed_out:
-                render.cancelWithoutBlocking()
-                render.waitForFinished()
-                raise CommandError(f"Render timed out after {self._RENDER_TIMEOUT}s")
-
+            render = self._run_render_job(ms)
             img = render.renderedImage()
 
             if path and not img.save(path):
@@ -173,6 +190,228 @@ class CanvasHandlers:
             raise  # the render timeout above - don't re-wrap a deliberate message
         except Exception as e:
             raise CommandError(f"Render error: {e!s}") from e
+
+    def _layout_map_settings(self, layout_name, map_item_id, dpi):
+        """Build QgsMapSettings for a print layout map item at *dpi*."""
+        layout = self._get_layout(layout_name)
+        map_item = self._find_layout_map(layout, map_item_id)
+        if map_item is None:
+            raise CommandError(f"Layout '{layout_name}' has no map items")
+
+        if dpi is None:
+            layout_dpi = layout.renderContext().dpi()
+            resolved_dpi = float(layout_dpi) if layout_dpi and layout_dpi > 0 else 300.0
+        else:
+            resolved_dpi = self._validate_dpi(dpi)
+
+        if LAYOUT_UNIT_PIXELS is None:
+            raise CommandError("Layout pixel unit enum is not available on this QGIS build")
+        converter = QgsLayoutMeasurementConverter()
+        converter.setDpi(resolved_dpi)
+        px_size = converter.convert(map_item.sizeWithUnits(), LAYOUT_UNIT_PIXELS)
+        ms = map_item.mapSettings(
+            map_item.extent(),
+            QSizeF(px_size.width(), px_size.height()),
+            resolved_dpi,
+            True,
+        )
+        return ms, resolved_dpi, map_item
+
+    def _canvas_diagnostic_settings(self, dpi, width, height):
+        """Build QgsMapSettings for canvas label diagnostics without shifting scale."""
+        if (width is None) != (height is None):
+            raise CommandError("width and height must be provided together")
+
+        ms = self._clone_canvas_settings()
+        ms.setDevicePixelRatio(1)
+
+        if width is not None:
+            w, h = int(width), int(height)
+            if w <= 0 or h <= 0:
+                raise CommandError("width and height must be positive integers")
+            ms.setOutputSize(QSize(w, h))
+            resolved_dpi = 96.0 if dpi is None else self._validate_dpi(dpi)
+            ms.setOutputDpi(resolved_dpi)
+            return ms, resolved_dpi
+
+        src_dpi = float(ms.outputDpi()) if ms.outputDpi() and ms.outputDpi() > 0 else 96.0
+        if dpi is None:
+            resolved_dpi = src_dpi
+            ms.setOutputDpi(resolved_dpi)
+        else:
+            resolved_dpi = self._validate_dpi(dpi)
+            # Keep the canvas's physical scale intact when changing DPI; only
+            # bumping outputDpi on fixed pixels shrinks the physical viewport
+            # and changes scale-dependent labeling.
+            scale_ratio = resolved_dpi / src_dpi
+            src_size = ms.outputSize()
+            new_w = max(1, round(src_size.width() * scale_ratio))
+            new_h = max(1, round(src_size.height() * scale_ratio))
+            ms.setOutputSize(QSize(new_w, new_h))
+            ms.setOutputDpi(resolved_dpi)
+        return ms, resolved_dpi
+
+    @staticmethod
+    def _validate_dpi(dpi):
+        try:
+            val = float(dpi)
+        except (TypeError, ValueError) as e:
+            raise CommandError(f"Invalid dpi: {dpi!r}") from e
+        if val <= 0 or val > 2400:
+            raise CommandError(f"dpi must be between 1 and 2400, got {dpi!r}")
+        return val
+
+    @staticmethod
+    def _format_dpi(dpi):
+        return int(dpi) if float(dpi).is_integer() else round(float(dpi), 2)
+
+    def _resolve_diagnostic_filters(
+        self, layout_name, map_item_id, width, height, layer_ids, limit
+    ):
+        """Validate get_label_diagnostics parameters and return (limit, allowed_layers)."""
+        if layout_name is None and map_item_id is not None:
+            raise CommandError("map_item_id requires layout_name")
+        if layout_name is not None and (width is not None or height is not None):
+            raise CommandError("width and height only apply to canvas mode (layout_name is None)")
+
+        try:
+            if isinstance(limit, bool):
+                raise ValueError("bool")
+            parsed_limit = int(limit)
+        except (TypeError, ValueError) as e:
+            raise CommandError(f"Invalid limit: {limit!r}") from e
+        if parsed_limit < 0:
+            raise CommandError("limit must be non-negative")
+
+        allowed_layers = None
+        if layer_ids is not None:
+            if isinstance(layer_ids, str) or not isinstance(layer_ids, (list, tuple)):
+                raise CommandError("layer_ids must be a list of layer IDs")
+            for lid in layer_ids:
+                self._layer(lid)
+            allowed_layers = set(layer_ids)
+        return parsed_limit, allowed_layers
+
+    @staticmethod
+    def _summarize_label_results(all_labels, ms, allowed_layers, include_placed, limit):
+        """Aggregate placed/unplaced label positions by layer and cap lists by *limit*."""
+        # Filter results after rendering rather than removing layers from
+        # mapSettings: other layers still compete for space and act as obstacles.
+        counts = {}
+        unplaced_all = []
+        placed_all = []
+        for pos in all_labels:
+            if getattr(pos, "isDiagram", False):
+                continue
+            lid = pos.layerID
+            if allowed_layers is not None and lid not in allowed_layers:
+                continue
+            bucket = counts.setdefault(lid, {"placed": 0, "unplaced": 0})
+            entry = {
+                "layer_id": lid,
+                "feature_id": int(pos.featureId),
+                "text": pos.labelText,
+            }
+            if pos.isUnplaced:
+                bucket["unplaced"] += 1
+                unplaced_all.append(entry)
+            else:
+                bucket["placed"] += 1
+                if include_placed:
+                    placed_all.append(entry)
+
+        project = QgsProject.instance()
+        ordered_ids = [lyr.id() for lyr in ms.layers() if lyr.id() in counts]
+        for lid in counts:
+            if lid not in ordered_ids:
+                ordered_ids.append(lid)
+
+        layers_summary = []
+        for lid in ordered_ids:
+            layer = project.mapLayer(lid)
+            layers_summary.append(
+                {
+                    "layer_id": lid,
+                    "name": layer.name() if layer is not None else lid,
+                    "placed": counts[lid]["placed"],
+                    "unplaced": counts[lid]["unplaced"],
+                }
+            )
+
+        unplaced = unplaced_all[:limit]
+        truncated = len(unplaced_all) > limit
+        placed = None
+        if include_placed:
+            placed = placed_all[:limit]
+            truncated = truncated or len(placed_all) > limit
+        return layers_summary, unplaced, placed, truncated
+
+    @command
+    def get_label_diagnostics(
+        self,
+        layout_name=None,
+        map_item_id=None,
+        dpi=None,
+        width=None,
+        height=None,
+        layer_ids=None,
+        include_placed=False,
+        limit=100,
+        **kwargs,
+    ):
+        """Report placed and unplaced (dropped) labels for the canvas or a print layout."""
+        if LABELING_COLLECT_UNPLACED is None:
+            raise CommandError("CollectUnplacedLabels flag is not available on this QGIS build")
+
+        parsed_limit, allowed_layers = self._resolve_diagnostic_filters(
+            layout_name, map_item_id, width, height, layer_ids, limit
+        )
+
+        try:
+            map_item = None
+            if layout_name is not None:
+                ms, resolved_dpi, map_item = self._layout_map_settings(
+                    layout_name, map_item_id, dpi
+                )
+                source = "layout"
+            else:
+                ms, resolved_dpi = self._canvas_diagnostic_settings(dpi, width, height)
+                source = "canvas"
+
+            # labelingEngineSettings() returns a value copy, so assign it back.
+            les = ms.labelingEngineSettings()
+            les.setFlag(LABELING_COLLECT_UNPLACED, True)
+            ms.setLabelingEngineSettings(les)
+
+            render = self._run_render_job(ms)
+            labeling_results = render.takeLabelingResults()
+            all_labels = labeling_results.allLabels() if labeling_results is not None else []
+        except CommandError:
+            raise
+        except Exception as e:
+            raise CommandError(f"Label diagnostics error: {e!s}") from e
+
+        layers_summary, unplaced, placed, truncated = self._summarize_label_results(
+            all_labels, ms, allowed_layers, include_placed, parsed_limit
+        )
+
+        response = {
+            "source": source,
+            "dpi": self._format_dpi(resolved_dpi),
+            "layers": layers_summary,
+            "unplaced": unplaced,
+            "truncated": truncated,
+        }
+        if layout_name is not None:
+            response["layout"] = layout_name
+            response["map_item_id"] = map_item.id() or map_item.uuid()
+        if placed is not None:
+            response["placed"] = placed
+
+        errors = [f"{e.layerID}: {e.message}" for e in render.errors()]
+        if errors:
+            response["warnings"] = errors
+        return response
 
     @command
     def get_canvas_screenshot(self, **kwargs):

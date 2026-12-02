@@ -927,8 +927,33 @@ def register_compound_tools(mcp: FastMCP, _send, _confirm_destructive):  # noqa:
             timeout=TIMEOUT_LONG,
         )
 
+    async def render_label_diagnostics(ctx, kwargs):
+        layout_name = kwargs.get("layout_name")
+        target = f"layout '{layout_name}'" if layout_name else "canvas"
+        await ctx.info(f"Running label diagnostics on {target}...")
+        payload: dict[str, Any] = {
+            "include_placed": bool(kwargs.get("include_placed", False)),
+            "limit": kwargs.get_int("limit", 100),
+        }
+        if layout_name is not None:
+            payload["layout_name"] = layout_name
+        if kwargs.get("map_item_id") is not None:
+            payload["map_item_id"] = kwargs["map_item_id"]
+        if kwargs.get("dpi") is not None:
+            payload["dpi"] = kwargs["dpi"]
+        width = kwargs.get_int("width")
+        if width is not None:
+            payload["width"] = width
+        height = kwargs.get_int("height")
+        if height is not None:
+            payload["height"] = height
+        if kwargs.get("layer_ids") is not None:
+            payload["layer_ids"] = kwargs["layer_ids"]
+        return await _send("get_label_diagnostics", payload, timeout=TIMEOUT_LONG)
+
     render_actions: dict[str, _Action] = {
         "map": render_map,
+        "label_diagnostics": render_label_diagnostics,
         "list_layouts": lambda ctx, kwargs: _send("list_layouts"),
         "create_layout": lambda ctx, kwargs: _send("create_layout", {"name": kwargs["name"]}),
         "get_layout_info": lambda ctx, kwargs: _send(
@@ -957,11 +982,14 @@ def register_compound_tools(mcp: FastMCP, _send, _confirm_destructive):  # noqa:
         title="Render",
         description=(
             "Rendering, layout authoring and atlas export.\n"
-            "Actions: map, list_layouts, create_layout, get_layout_info, remove_layout, "
+            "Actions: map, label_diagnostics, list_layouts, create_layout, get_layout_info, remove_layout, "
             "add_map, add_label, add_legend, add_scalebar, add_picture, add_table, "
             "configure_atlas, export_layout, export_atlas\n"
             "- map: width (int, default 800), height (int, default 600), "
             "path (str, optional) - returns inline image\n"
+            "- label_diagnostics: layout_name (str, optional - omit for canvas), "
+            "map_item_id (str, optional), dpi (float, optional), width/height (int, optional, canvas only), "
+            "layer_ids (list[str], optional), include_placed (bool, default false), limit (int, default 100)\n"
             "- list_layouts: no params\n"
             "- create_layout: name (str)\n"
             "- get_layout_info: layout_name (str)\n"

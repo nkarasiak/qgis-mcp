@@ -21,6 +21,7 @@ from qgis.core import (
     QgsColorRampShader,
     QgsContrastEnhancement,
     QgsDataSourceUri,
+    QgsLabelingEngineSettings,
     QgsLayoutExporter,
     QgsMapLayer,
     QgsMessageLog,
@@ -295,4 +296,21 @@ URI_SSL_VERIFY_FULL = _enum(
 EXPORT_SUCCESS = _enum(
     (Qgis, "VectorExportResult.Success"),
     (QgsVectorLayerExporter, "NoError"),
+)
+
+# ── Labeling engine flags ────────────────────────────────────────────
+# Qgis.LabelingFlag arrived in 3.30; QgsLabelingEngineSettings.Flag covers
+# 3.28-3.29 (CollectUnplacedLabels itself arrived in 3.20).
+LABELING_COLLECT_UNPLACED = _enum(
+    (Qgis, "LabelingFlag.CollectUnplacedLabels"),
+    (QgsLabelingEngineSettings, "Flag.CollectUnplacedLabels"),
+    (QgsLabelingEngineSettings, "CollectUnplacedLabels"),
+)
+
+# ── Layout units ─────────────────────────────────────────────────────
+# Qgis.LayoutUnit arrived in 3.30; QgsUnitTypes.LayoutPixels covers 3.28.
+LAYOUT_UNIT_PIXELS = _enum(
+    (Qgis, "LayoutUnit.Pixels"),
+    (QgsUnitTypes, "LayoutUnit.LayoutPixels"),
+    (QgsUnitTypes, "LayoutPixels"),
 )

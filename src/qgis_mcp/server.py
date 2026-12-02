@@ -2097,6 +2097,53 @@ async def set_layer_labeling(
 
 
 @mcp.tool(
+    title="Get Label Diagnostics",
+    annotations=ToolAnnotations(readOnlyHint=True),
+    description="Report labels QGIS placed and labels it dropped due to collisions or obstacles, "
+    "without modifying the project or exporting anything. Inspects either the map canvas "
+    "(layout_name=None) or a print layout's map item (layout_name set, optional map_item_id "
+    "defaulting to the first map item). Layout mode defaults dpi to the layout's export "
+    "resolution (typically 300); canvas mode keeps the live canvas DPI unless dpi or "
+    "width+height (e.g. matching render_map at 96 dpi) are passed. Optional layer_ids filters "
+    "the reported layers while keeping all other layers in the render so cross-layer collisions "
+    "and obstacles remain accurate. Set include_placed=true to also return placed labels "
+    "(both lists capped by limit, default 100).",
+    structured_output=True,
+)
+async def get_label_diagnostics(
+    ctx: Context,
+    layout_name: str | None = None,
+    map_item_id: str | None = None,
+    dpi: float | None = None,
+    width: int | None = None,
+    height: int | None = None,
+    layer_ids: list[str] | None = None,
+    include_placed: bool = False,
+    limit: int = 100,
+    instance: str | None = None,
+) -> dict[str, Any]:
+    target = f"layout '{layout_name}'" if layout_name else "canvas"
+    await ctx.info(f"Running label diagnostics on {target}...")
+    params: dict[str, Any] = {
+        "include_placed": include_placed,
+        "limit": limit,
+    }
+    if layout_name is not None:
+        params["layout_name"] = layout_name
+    if map_item_id is not None:
+        params["map_item_id"] = map_item_id
+    if dpi is not None:
+        params["dpi"] = dpi
+    if width is not None:
+        params["width"] = width
+    if height is not None:
+        params["height"] = height
+    if layer_ids is not None:
+        params["layer_ids"] = layer_ids
+    return await _send("get_label_diagnostics", params, timeout=TIMEOUT_LONG, instance=instance)
+
+
+@mcp.tool(
     title="Get Layer CRS",
     annotations=ToolAnnotations(readOnlyHint=True),
     description="Get the coordinate reference system (CRS) of a layer: EPSG code, description, "
@@ -3505,7 +3552,7 @@ def llms_context_resource() -> str:
 
 ## Overview
 QGIS MCP connects QGIS Desktop to LLMs via the Model Context Protocol.
-125 tools for project management, layer operations, feature editing, styling, processing, and more.
+126 tools for project management, layer operations, feature editing, styling, processing, and more.
 
 ## Quick Start
 1. `ping` - verify connectivity
@@ -3527,7 +3574,7 @@ QGIS MCP connects QGIS Desktop to LLMs via the Model Context Protocol.
 - **Edit sessions**: start_editing, commit_edits, rollback_edits, get_edit_status, undo_edits, redo_edits (feature writes are buffered and undoable while a session is open)
 - **Selection**: select_features, get_selection, clear_selection
 - **Styling**: set_layer_style (single/categorized/graduated, vector only), set_raster_style (singleband_pseudocolor/singleband_gray/multiband_color/hillshade), apply_style_qml, save_style_qml
-- **Labeling**: get_layer_labeling, set_layer_labeling (field, font_size, color)
+- **Labeling**: get_layer_labeling, set_layer_labeling (field, font_size, color), get_label_diagnostics (detect dropped/colliding labels on canvas or layout)
 - **Canvas**: get_canvas_extent, set_canvas_extent, get_canvas_screenshot, get_canvas_scale, set_canvas_scale
 - **Raster**: get_raster_info
 - **Processing**: execute_processing, list_processing_algorithms, get_algorithm_help, create_processing_model
@@ -3593,7 +3640,7 @@ instances (default: unset = a single instance named "default" from QGIS_MCP_HOST
 - QGIS_MCP_TOKEN - optional shared secret; when set, must match the plugin's value (default: unset = no auth)
 - QGIS_MCP_TRANSPORT - "stdio" (default) or "streamable-http"
 - QGIS_MCP_MODE - "restricted" allows only read-only tools; QGIS_MCP_ALLOW / QGIS_MCP_DENY (comma-separated command names) adjust it. Set it in QGIS too (default: unset = everything)
-- QGIS_MCP_TOOL_MODE - "granular" (default, 125 tools) or "compound" (27 grouped tools)
+- QGIS_MCP_TOOL_MODE - "granular" (default, 126 tools) or "compound" (27 grouped tools)
 - QGIS_MCP_LOG_FILE - log file path (default: ~/.local/share/qgis-mcp/server.log)
 - QGIS_MCP_LOG_LEVEL - file log level (default: INFO)
 """

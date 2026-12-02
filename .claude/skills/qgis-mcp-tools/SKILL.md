@@ -3,7 +3,7 @@ name: qgis-mcp-tools
 description: Reference for all qgis-mcp MCP tools, resources, and prompts (names, titles, annotations, descriptions). Use when adding/modifying an MCP tool, explaining what a tool does, or checking tool annotations (readOnly/destructive/idempotent).
 ---
 
-# MCP Tools (125 total)
+# MCP Tools (126 total)
 
 | Tool | Title | Annotations | Description |
 |---|---|---|---|
@@ -113,6 +113,7 @@ description: Reference for all qgis-mcp MCP tools, resources, and prompts (names
 | `get_3d_screenshot` | Get 3D Screenshot | readOnly | Capture an **open** 3D Map View as an inline image (reuses its scene + camera via a layout 3D map item; optional pitch/heading/distance overrides). `get_canvas_screenshot` cannot grab the OpenGL view |
 | `get_layer_labeling` | Get Layer Labeling | readOnly | Labeling config of a vector layer: enabled, field, font size, color |
 | `set_layer_labeling` | Set Layer Labeling | - | Configure labels (`enabled`, `field_name`, `font_size`, `color`) |
+| `get_label_diagnostics` | Get Label Diagnostics | readOnly | Report placed and dropped (unplaced) labels on canvas or print layout map item (60s, non-mutating) |
 | `apply_style_qml` | Apply Style QML | - | Apply a QML style (file `path` or inline `qml`); previous style restored if QGIS loads another renderer |
 | `save_style_qml` | Save Style QML | - | Save a layer's style to a QML file |
 | `get_layer_crs` | Get Layer CRS | readOnly | Layer CRS: EPSG code, description, geographic flag, PROJ4 string |
@@ -160,7 +161,7 @@ description: Reference for all qgis-mcp MCP tools, resources, and prompts (names
 - **MCP Logging**: Long-running tools (`execute_processing`, `render_map`, `execute_code`) and notable operations (`load_project`, `reload_plugin`) send `ctx.info()` status messages to the client.
 - **Elicitation**: Destructive tools (`remove_layer`, `delete_features`, `set_setting`, `execute_code`, `rollback_edits`, `execute_connection_sql`, `import_layer_to_connection` when `overwrite`) ask for user confirmation via `ctx.elicit()`. Commands whose tool always elicits are in `BATCH_BLOCKED_COMMANDS` so `batch` cannot bypass the prompt. Fail-open: proceeds if the client doesn't support elicitation (tools are already gated by `ToolAnnotations(destructiveHint=True)`).
 - **Completions**: `layer_id` arguments support auto-completion from available layers.
-- **Tool Titles**: All 125 tools have human-readable `title=` for better display in Claude Desktop / Cursor.
+- **Tool Titles**: All 126 tools have human-readable `title=` for better display in Claude Desktop / Cursor.
 - **Tool Annotations**: `readOnly`, `destructive`, `idempotent` hints via `ToolAnnotations`.
 - **Streamable HTTP**: Set `QGIS_MCP_TRANSPORT=streamable-http` for remote/multi-client support.
 - **Compound Tool Mode**: Set `QGIS_MCP_TOOL_MODE=compound` to replace the granular tools with 27 grouped tools (full parity: every granular command is reachable via an action), reducing schema overhead per LLM turn. Each compound tool takes `action` (str, required) plus `params` (object, optional) holding that action's parameters - e.g. `{"action": "load", "params": {"path": "/data/x.qgz"}}`. Handlers must never use `**kwargs`: FastMCP/pydantic cannot express variadic kwargs in JSON Schema and degrades them to a single required string (issue #24).

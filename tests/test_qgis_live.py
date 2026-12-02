@@ -1647,3 +1647,109 @@ print(layer.id())
         assert both["status"] == "error"
     finally:
         client.send_command("remove_layer", {"layer_id": layer_id})
+
+
+def test_get_label_diagnostics_canvas_and_layout(client):
+    """Detect colliding/unplaced labels on both canvas and print layout without mutating state."""
+    create = client.send_command(
+        "create_memory_layer",
+        {
+            "name": "live_label_diag",
+            "geometry_type": "Point",
+            "crs": "EPSG:3857",
+            "fields": [{"name": "name", "type": "string"}],
+        },
+    )
+    assert create["status"] == "success", create.get("message")
+    layer_id = create["result"]["id"]
+    layout_name = "live_label_diag_layout"
+    try:
+        add = client.send_command(
+            "add_features",
+            {
+                "layer_id": layer_id,
+                "features": [
+                    # Dense cluster at origin so several labels must collide.
+                    {"geometry_wkt": "POINT(0 0)", "attributes": {"name": "Alpha Central Station"}},
+                    {"geometry_wkt": "POINT(20 10)", "attributes": {"name": "Beta Market Square"}},
+                    {"geometry_wkt": "POINT(-20 15)", "attributes": {"name": "Gamma Town Hall"}},
+                    {"geometry_wkt": "POINT(15 -20)", "attributes": {"name": "Delta Old Bridge"}},
+                    {"geometry_wkt": "POINT(-15 -15)", "attributes": {"name": "Epsilon Museum"}},
+                    {"geometry_wkt": "POINT(5 5)", "attributes": {"name": "Zeta Public Library"}},
+                    # Isolated point that should always be placed.
+                    {"geometry_wkt": "POINT(-4000 3000)", "attributes": {"name": "West Harbor"}},
+                ],
+            },
+        )
+        assert add["status"] == "success", add.get("message")
+        assert (
+            client.send_command(
+                "set_layer_labeling",
+                {"layer_id": layer_id, "enabled": True, "field_name": "name", "font_size": 12},
+            )["status"]
+            == "success"
+        )
+        assert client.send_command("set_project_crs", {"crs": "EPSG:3857"})["status"] == "success"
+        assert (
+            client.send_command(
+                "set_canvas_extent",
+                {"xmin": -5500, "ymin": -4500, "xmax": 5500, "ymax": 4500},
+            )["status"]
+            == "success"
+        )
+
+        # Canvas diagnostics matching render_map(800, 600) @ 96 dpi.
+        canvas_res = client.send_command(
+            "get_label_diagnostics",
+            {"width": 800, "height": 600, "layer_ids": [layer_id], "include_placed": True},
+        )
+        assert canvas_res["status"] == "success", canvas_res.get("message")
+        data = canvas_res["result"]
+        assert data["source"] == "canvas"
+        assert data["dpi"] == 96
+        assert data["truncated"] is False
+        assert len(data["layers"]) == 1
+        assert data["layers"][0]["layer_id"] == layer_id
+        assert data["layers"][0]["placed"] + data["layers"][0]["unplaced"] == 7
+        assert data["layers"][0]["unplaced"] >= 1
+        assert len(data["unplaced"]) == data["layers"][0]["unplaced"]
+        assert any(p["text"] == "West Harbor" for p in data["placed"])
+
+        # Layout diagnostics at default export resolution (300 dpi).
+        assert client.send_command("create_layout", {"name": layout_name})["status"] == "success"
+        assert (
+            client.send_command(
+                "add_layout_map",
+                {"layout_name": layout_name, "x": 10, "y": 10, "width": 180, "height": 140},
+            )["status"]
+            == "success"
+        )
+        layout_res = client.send_command(
+            "get_label_diagnostics",
+            {"layout_name": layout_name, "layer_ids": [layer_id], "limit": 1},
+        )
+        assert layout_res["status"] == "success", layout_res.get("message")
+        ldata = layout_res["result"]
+        assert ldata["source"] == "layout"
+        assert ldata["layout"] == layout_name
+        assert ldata["dpi"] == 300
+        assert ldata["layers"][0]["placed"] + ldata["layers"][0]["unplaced"] == 7
+        assert ldata["layers"][0]["unplaced"] >= 1
+        assert len(ldata["unplaced"]) == 1
+        assert ldata["truncated"] is (ldata["layers"][0]["unplaced"] > 1)
+
+        # Live canvas CollectUnplacedLabels flag must remain untouched.
+        check = client.send_command(
+            "execute_code",
+            {
+                "code": (
+                    "from qgis.core import Qgis\n"
+                    "flag = getattr(getattr(Qgis, 'LabelingFlag', None), 'CollectUnplacedLabels', None)\n"
+                    "print(iface.mapCanvas().mapSettings().labelingEngineSettings().testFlag(flag))\n"
+                )
+            },
+        )
+        assert check["result"]["stdout"].strip() == "False"
+    finally:
+        client.send_command("remove_layout", {"layout_name": layout_name})
+        client.send_command("remove_layer", {"layer_id": layer_id})
