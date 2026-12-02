@@ -1,0 +1,46 @@
+# yaml-language-server: $schema=https://coderabbit.ai/integrations/schema.v2.json
+reviews:
+  # Approve, or request changes for blocking findings. Approves only once the
+  # latest commit is reviewed: after a push, comment `@coderabbitai review`.
+  auto_approvals:
+    enabled: true
+  auto_review:
+    enabled: true
+    # Review when a PR opens, not on every push (incremental reviews burn the
+    # free OSS quota). Comment `@coderabbitai review` to re-review.
+    auto_incremental_review: false
+    drafts: false
+    # Most PRs target dev, and CodeRabbit only reviews the default branch
+    # (main) unless told otherwise.
+    base_branches: [".*"]
+    ignore_title_keywords: ["Release", "chore(release)"]
+  path_filters:
+    - "!uv.lock"
+  # The invariants a reviewer cannot guess; AGENTS.md has the full text.
+  path_instructions:
+    - path: "qgis_mcp_plugin/**/*.py"
+      instructions: |
+        Runs inside QGIS 3.28-4.x on Python 3.9+. Flag 3.10-only syntax
+        (PEP 604 unions in isinstance, zip(strict=), match). Enums go through
+        compat.py _enum(), never as literals (QGIS 3 vs 4 / Qt5 vs Qt6).
+        wire.py, errors.py, registry.py and constants.py must stay stdlib-only
+        with no qgis imports. handlers/ modules import package-root modules
+        with `..` and never each other. A new command needs @command here
+        and a matching @mcp.tool in src/qgis_mcp/server.py.
+    - path: "qgis_mcp_plugin/handlers/**/*.py"
+      instructions: |
+        Code runs on the QGIS main thread: flag anything that blocks without
+        a deadline, opens a modal dialog, or leaks a password or the token
+        into a response, log line or error message. Destructive commands must
+        be in BATCH_BLOCKED_COMMANDS; read-only ones must stay in
+        wire.READ_ONLY_COMMANDS only if they truly change nothing.
+    - path: "src/qgis_mcp/**/*.py"
+      instructions: |
+        Every tool is async with title= and ToolAnnotations, forwards its
+        `instance` argument, and raises ToolError (mcp>=2.1 masks other
+        exceptions). Destructive tools call _confirm_destructive and keep
+        destructiveHint. Never retry a CommandTimeout.
+    - path: "tests/**/*.py"
+      instructions: |
+        Unit tests must not need a running QGIS (mocked socket). Flag tests
+        that assert nothing, or that only mirror the implementation.
