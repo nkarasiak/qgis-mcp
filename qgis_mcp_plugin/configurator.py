@@ -26,7 +26,7 @@ from qgis.PyQt.QtWidgets import (
 )
 
 from .compat import MSG_CRITICAL, MSG_INFO, TEXT_SELECTABLE_BY_MOUSE
-from .constants import PLUGIN_DIR, SETTINGS_PREFIX, plugin_version
+from .constants import PLUGIN_DIR, SETTINGS_PREFIX, plugin_version, server_archive_url
 
 # Fallback for a drifted MCP server too old to announce its own update command.
 # Assumes the recommended uvx install, where clearing the cache is what makes
@@ -177,10 +177,6 @@ class MCPConfiguratorDialog(QDialog):
         self.setMinimumSize(600, 500)
 
         self.repo_dir = Path(__file__).resolve().parent.parent
-        # Zip archive instead of git+ URL: uvx then needs no git executable,
-        # which is not visible to GUI-spawned MCP servers (e.g. Claude Desktop
-        # on Windows).
-        self.github_url = "https://github.com/nkarasiak/qgis-mcp/archive/refs/heads/main.zip"
 
         self.init_ui()
         self.refresh_status()
@@ -268,14 +264,16 @@ class MCPConfiguratorDialog(QDialog):
         client_row.addStretch()
         client_form.addLayout(client_row)
 
-        # Refresh toggle - adds `--refresh-package qgis-mcp` so uvx re-pulls the
-        # latest server from GitHub on every launch (remote mode only).
+        # Refresh toggle - follows `main` with `--refresh-package qgis-mcp`, so uvx
+        # re-pulls the latest server on every launch (remote mode only).
+        # Unchecked, the server is the release matching this plugin.
         self.refresh_check = QCheckBox("Always pull latest server from GitHub")
         self.refresh_check.setToolTip(
-            "Add --refresh-package qgis-mcp so uvx re-pulls the latest server from\n"
-            "GitHub on every client launch (stays in sync with the plugin).\n"
+            "Install the server from the main branch and add --refresh-package qgis-mcp,\n"
+            "so uvx re-pulls it on every client launch. It may then be newer than the plugin.\n"
             "Warning: requires network at launch - the server fails to start offline.\n"
-            "Leave unchecked to use the cached version (works offline, manual updates)."
+            "Leave unchecked to install the server release matching this plugin's version\n"
+            "(works offline once cached; click Apply again after updating the plugin)."
         )
         self.refresh_check.setChecked(False)
         self.refresh_check.toggled.connect(self._on_client_changed)
@@ -431,9 +429,18 @@ class MCPConfiguratorDialog(QDialog):
     def _get_client_info(self, client_name):
         return _client_config_registry(self.repo_dir).get(client_name)
 
+    def _server_url(self, refresh=False):
+        """The server archive for a remote (uvx) entry.
+
+        A zip archive instead of a git+ URL: uvx then needs no git executable,
+        which is not visible to GUI-spawned MCP servers (e.g. Claude Desktop on
+        Windows).
+        """
+        return server_archive_url(plugin_version(), latest=refresh)
+
     def _get_server_entry(self, client, remote, refresh=False):
         if remote:
-            args = ["--from", self.github_url, "qgis-mcp-server"]
+            args = ["--from", self._server_url(refresh), "qgis-mcp-server"]
             if refresh:
                 args = ["--refresh-package", "qgis-mcp", *args]
             entry = {
@@ -473,7 +480,7 @@ class MCPConfiguratorDialog(QDialog):
             return {"type": "stdio", **entry}
         return entry
 
-    def _hermes_preview_text(self, remote: bool) -> str:
+    def _hermes_preview_text(self, remote: bool, refresh: bool = False) -> str:
         """Return the full setup instructions for Hermes desktop app (Windows).
 
         Note: the bat-file content here mirrors install.py's _hermes_bat_content().
@@ -487,7 +494,8 @@ class MCPConfiguratorDialog(QDialog):
         cfg_path = hermes_dir / "config.yaml"
 
         if remote:
-            launch_cmd = f'uvx --from "{self.github_url}" qgis-mcp-server'
+            refresh_flag = "--refresh-package qgis-mcp " if refresh else ""
+            launch_cmd = f'uvx {refresh_flag}--from "{self._server_url(refresh)}" qgis-mcp-server'
         else:
             uv = self._find_uv() or "uv"
             launch_cmd = (
@@ -531,7 +539,7 @@ class MCPConfiguratorDialog(QDialog):
             self.preview_label.setText(
                 "Manual setup required - copy the .bat content and YAML config below:"
             )
-            self.preview_edit.setPlainText(self._hermes_preview_text(remote))
+            self.preview_edit.setPlainText(self._hermes_preview_text(remote, refresh))
             return
 
         if info.get("entry_format") == "claude_cli":
@@ -541,7 +549,7 @@ class MCPConfiguratorDialog(QDialog):
             scope = " -s user" if cli == "claude" else ""
             if remote:
                 refresh_flag = "--refresh-package qgis-mcp " if refresh else ""
-                target = f'uvx {refresh_flag}--from "{self.github_url}" qgis-mcp-server'
+                target = f'uvx {refresh_flag}--from "{self._server_url(refresh)}" qgis-mcp-server'
             else:
                 uv = self._find_uv() or "uv"
                 target = (
