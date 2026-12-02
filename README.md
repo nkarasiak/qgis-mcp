@@ -442,6 +442,23 @@ uv run --no-sync pytest tests/test_mcp_tools.py -v
 uv run --no-sync pytest tests/test_qgis_live.py -v
 ```
 
+## Contributors
+
+Thanks to everyone who has contributed code, fixes and ideas to QGIS MCP:
+
+- [Nicolas Karasiak](https://github.com/nkarasiak) (@nkarasiak)
+- [Konstantinos Pantelios](https://github.com/pancost) (@pancost)
+- [Gunther Schulz](https://github.com/Gunther-Schulz) (@Gunther-Schulz)
+- [Víctor Olaya](https://github.com/volaya) (@volaya)
+- [Michel Hua](https://github.com/mycaule) (@mycaule)
+- [Adrien Claudington](https://github.com/Sir-Adrien-Claudington) (@Sir-Adrien-Claudington)
+- [@christian-specter](https://github.com/christian-specter)
+- [Aaron Wheeler](https://github.com/awheeler262) (@awheeler262)
+- [Bruno Allyf](https://github.com/GeoTractatio) (@GeoTractatio)
+- [@nakamori1024](https://github.com/nakamori1024)
+
+See the [full list on GitHub](https://github.com/nkarasiak/qgis-mcp/graphs/contributors). Your name belongs here too: see [CONTRIBUTING.md](CONTRIBUTING.md).
+
 ## License
 
 This project is dual-licensed. Each component is distributed under its own license:

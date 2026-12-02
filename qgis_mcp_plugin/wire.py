@@ -116,13 +116,19 @@ UNRECORDED_COMMANDS = READ_ONLY_COMMANDS | frozenset(
 # the comma-separated QGIS_MCP_ALLOW / QGIS_MCP_DENY lists. Mirrored in
 # qgis_mcp.protocol, which the MCP server uses to hide the refused tools; a test
 # pins the two copies together.
+# In QGIS_MCP_ALLOW: every known command, so QGIS_MCP_DENY alone says what is
+# refused (e.g. everything but execute_code and the SQL tools).
+ALL_COMMANDS = "*"
+
+
 def allowed_commands(environ, known=None):
     """The commands this installation allows, None when no restriction is set.
 
     Raises ValueError for a mode other than ``restricted``, for ALLOW/DENY
     without that mode (they would be silently ignored, a false protection) and,
     when *known* is given, for a name that is not a command (a typo in DENY
-    must not leave the command open).
+    must not leave the command open). ``QGIS_MCP_ALLOW=*`` stands for every
+    command in *known*, and raises ValueError without it.
     """
     mode = environ.get("QGIS_MCP_MODE", "").strip().lower()
     lists = {
@@ -135,6 +141,10 @@ def allowed_commands(environ, known=None):
         if lists["QGIS_MCP_ALLOW"] or lists["QGIS_MCP_DENY"]:
             raise ValueError("QGIS_MCP_ALLOW / QGIS_MCP_DENY need QGIS_MCP_MODE=restricted")
         return None
+    if ALL_COMMANDS in lists["QGIS_MCP_ALLOW"]:
+        if known is None:
+            raise ValueError(f"QGIS_MCP_ALLOW={ALL_COMMANDS} needs the list of known commands")
+        lists["QGIS_MCP_ALLOW"] = (lists["QGIS_MCP_ALLOW"] - {ALL_COMMANDS}) | set(known)
     if known is not None:
         unknown = sorted((lists["QGIS_MCP_ALLOW"] | lists["QGIS_MCP_DENY"]) - set(known))
         if unknown:
