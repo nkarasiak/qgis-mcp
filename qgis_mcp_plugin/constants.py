@@ -84,6 +84,25 @@ def plugin_version():
     return _plugin_version
 
 
+REPO_ARCHIVES = "https://github.com/nkarasiak/qgis-mcp/archive/refs"
+LATEST_SERVER_URL = f"{REPO_ARCHIVES}/heads/main.zip"
+
+
+def server_archive_url(version, latest=False):
+    """The zip uvx installs the MCP server from, for the configurator.
+
+    By default the release tag of *version*, so the server matches the plugin
+    it is configured from and a click on Apply never moves an install onto a
+    moving branch. ``latest`` (the "Always pull latest" box) asks for ``main``
+    instead, as does a version that is not a plain release number ("unknown",
+    a local build): there is no tag to point at.
+    """
+    parts = str(version).split(".")
+    if latest or len(parts) < 2 or not all(p.isdigit() for p in parts):
+        return LATEST_SERVER_URL
+    return f"{REPO_ARCHIVES}/tags/v{version}.zip"
+
+
 # "someone else already holds this port". EADDRINUSE is the usual answer, and is
 # what a second QGIS window gets since both sides set SO_EXCLUSIVEADDRUSE. Windows
 # answers WSAEACCES instead when the other holder used plain SO_REUSEADDR, which

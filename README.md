@@ -313,6 +313,8 @@ The plugin (inside QGIS) and the MCP server (outside QGIS) must stay in sync - a
 
 To auto-update instead, add `--refresh-package qgis-mcp` before `--from` in the configs above: uvx then re-resolves this package from GitHub on every launch. **Warning:** this requires network at launch - the MCP server fails to start when offline - and adds ~1–3s to startup. The plain configs above use the cached version and work offline.
 
+The plugin's **Setup & Configurator** writes a different archive: the release tag matching the plugin (`.../archive/refs/tags/v<version>.zip`), so **Apply Config** installs the server that goes with the plugin you have. After updating the plugin, click Apply again to move the server to the new release. Its **Always pull latest server from GitHub** box writes the `main` archive with `--refresh-package` instead.
+
 After updating the plugin, click **Stop / Start** in the QGIS MCP dock widget (or reload via `Plugins` > `QGIS MCP` > `Reload Plugin`) to load the new code without restarting QGIS.
 
 ## Tools (125)
