@@ -676,7 +676,8 @@ class QgisMCPServer(
         path = audit_log_path(os.environ)
         if path is None:
             return
-        error = append_audit(path, audit_line(cmd_type, outcome, time.monotonic() - started))
+        line = audit_line(cmd_type, outcome, time.monotonic() - started, known=COMMANDS)
+        error = append_audit(path, line)
         if error is None:
             self._audit_failed_path = None
         elif self._audit_failed_path != path:
@@ -835,16 +836,21 @@ class QgisMCPServer(
             raise CommandError("commands must be a list")
         results = []
         for cmd in commands:
+            # Entries refused here never reach _dispatch, so they are audited here.
+            started = time.monotonic()
             if not isinstance(cmd, dict):
                 results.append({"status": "error", "message": "Batch entry must be an object"})
+                self._audit(None, "error", started)
                 continue
             cmd_type = cmd.get("type")
             if not isinstance(cmd_type, str):
                 # An unhashable type would raise in the set lookup below and
                 # fail the whole batch after earlier entries already ran.
                 results.append({"status": "error", "message": f"Unknown command type: {cmd_type}"})
+                self._audit(cmd_type, "error", started)
                 continue
             if cmd_type in BATCH_BLOCKED_COMMANDS:
+                self._audit(cmd_type, "refused", started)
                 QgsMessageLog.logMessage(
                     f"Refused {cmd_type!r} inside batch", self.LOG_TAG, MSG_WARNING
                 )

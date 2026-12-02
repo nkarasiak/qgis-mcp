@@ -157,14 +157,18 @@ def audit_log_path(environ):
     return os.path.expanduser(raw) if raw else None
 
 
-def audit_line(command, outcome, seconds, when=None):
+def audit_line(command, outcome, seconds, when=None, known=None):
     """One audit record as a JSON line (no trailing newline).
 
     *command* comes off the socket, so anything that is not a short string is
-    recorded as ``<invalid>``; JSON encoding keeps a crafted name on one line.
+    recorded as ``<invalid>``, and with *known* given, a string that is not one
+    of those names as ``<unknown>``: a client could otherwise put any text in
+    the file, before authentication too. JSON encoding keeps a name on one line.
     """
     if not isinstance(command, str) or len(command) > _MAX_AUDIT_NAME:
         command = "<invalid>"
+    elif known is not None and command not in known:
+        command = "<unknown>"
     return json.dumps(
         {
             "ts": time.strftime("%Y-%m-%dT%H:%M:%S%z", time.localtime(when)),

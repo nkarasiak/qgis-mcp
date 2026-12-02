@@ -44,6 +44,13 @@ def test_a_crafted_name_stays_on_one_line():
     assert "\n" not in wire.audit_line("ping\n{fake}", "error", 0)
 
 
+def test_a_name_outside_the_known_commands_is_recorded_as_unknown():
+    known = {"ping"}
+    assert json.loads(wire.audit_line("ping", "success", 0, known=known))["command"] == "ping"
+    record = json.loads(wire.audit_line("customer Alice, 12 Example Rd", "error", 0, known=known))
+    assert record["command"] == "<unknown>"
+
+
 def test_append_rotates_past_the_size(tmp_path):
     path = str(tmp_path / "audit.log")
     for _ in range(3):
@@ -103,7 +110,7 @@ def test_success_and_error(server, audit):
 
     assert [(r["command"], r["outcome"]) for r in _lines(audit)] == [
         ("ping", "success"),
-        ("no_such_command", "error"),
+        ("<unknown>", "error"),
         ("set_project_variable", "error"),
     ]
 
@@ -142,9 +149,30 @@ def test_each_batch_entry_gets_a_line(server, audit):
 
     assert [(r["command"], r["outcome"]) for r in _lines(audit)] == [
         ("ping", "success"),
-        ("nope", "error"),
+        ("<unknown>", "error"),
         ("batch", "success"),
     ]
+
+
+def test_batch_entries_refused_by_batch_itself_get_a_line(server, audit):
+    entries = ["not an object", {"type": 42}, {"type": "execute_code", "params": {"code": "1"}}]
+    server._dispatch({"type": "batch", "params": {"commands": entries}})
+
+    assert [(r["command"], r["outcome"]) for r in _lines(audit)] == [
+        ("<invalid>", "error"),
+        ("<invalid>", "error"),
+        ("execute_code", "refused"),
+        ("batch", "success"),
+    ]
+
+
+def test_free_text_in_the_command_name_is_never_written(server, audit, monkeypatch):
+    server._dispatch({"type": SECRET[:60]})
+    monkeypatch.setenv("QGIS_MCP_TOKEN", "right")
+    server.execute_command({"type": SECRET[:60], "token": "wrong"})
+
+    assert SECRET[:20] not in audit.read_text()
+    assert [r["command"] for r in _lines(audit)] == ["<unknown>", "<unknown>"]
 
 
 def test_a_wrong_token_is_logged_as_auth_failed(server, audit, monkeypatch):

@@ -369,7 +369,7 @@ Groups: `system`, `project`, `layer`, `features`, `selection`, `style`, `canvas`
 | `QGIS_MCP_LOG_LEVEL` | `INFO` | File log level |
 | `QGIS_MCP_TOOL_MODE` | `granular` | `granular` (125 tools) or `compound` (27 grouped) |
 | `QGIS_MCP_AUTO_CONFIRM` | on | Confirmation elicitation on destructive tools (`execute_code`, `remove_layer`, `delete_features`, ...) is skipped by default: your client already asks before running them, so it was a second prompt for the same call. Set to `0`/`false`/`no`/`off` to elicit anyway - worth it only for a client that runs tools unattended. |
-| `QGIS_MCP_AUDIT_LOG` | _(unset)_ | Set in QGIS's environment to a file path: the plugin appends one JSON line per command (time, command name, outcome, duration in ms), including calls from other socket clients and each command inside a batch. No parameters or results, so the file holds no project data. Rotated to `<path>.1` past 5 MB. |
+| `QGIS_MCP_AUDIT_LOG` | _(unset)_ | Set in QGIS's environment to a file path: the plugin appends one JSON line per command (time, command name, outcome, duration in ms), including calls from other socket clients and each command inside a batch. No parameters or results, so the file holds no project data; a name that is not a plugin command is recorded as `<unknown>`, so a client cannot write its own text there either. Rotated to `<path>.1` past 5 MB. |
 
 ### Authentication
 
