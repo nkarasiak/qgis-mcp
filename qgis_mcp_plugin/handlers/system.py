@@ -39,6 +39,7 @@ from ..compat import MSG_INFO
 from ..constants import plugin_version
 from ..errors import CommandError
 from ..registry import command
+from ..wire import audit_log_path
 
 
 class _CodeDeadline(BaseException):
@@ -182,6 +183,10 @@ class SystemHandlers:
                     "detail": {"mode": "restricted", "allowed": sorted(self._allowed)},
                 }
             )
+
+        audit_path = audit_log_path(os.environ)
+        if audit_path is not None:
+            checks.append({"name": "audit_log", "status": "ok", "detail": audit_path})
 
         # 3b. Which MCP server versions have talked to this plugin. The client
         # adds its own comparison (version_match), but reporting it from the
