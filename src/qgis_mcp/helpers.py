@@ -7,6 +7,7 @@ importable without the ``mcp`` package.
 """
 
 import json
+from typing import Any
 
 from mcp.types import Annotations, ImageContent, ResourceLink, TextContent
 
@@ -26,6 +27,18 @@ from qgis_mcp.protocol import (  # noqa: F401 - re-exported for server-side impo
 )
 
 MAX_FEATURE_LIMIT = 50
+
+
+def with_optional(payload: dict, **optional: Any) -> dict:
+    """*payload* plus each of *optional* that is not None.
+
+    For sizes a caller may leave out (limit, width, height): sent only when given,
+    so the plugin applies its own default, or its read cap (QGIS_MCP_MAX_ROWS,
+    QGIS_MCP_MAX_IMAGE_SIDE) when that is lower, instead of refusing a value the
+    caller never asked for.
+    """
+    payload.update({key: value for key, value in optional.items() if value is not None})
+    return payload
 
 
 def feature_limit_error(limit: int) -> str | None:

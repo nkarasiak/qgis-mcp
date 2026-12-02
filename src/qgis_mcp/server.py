@@ -62,6 +62,7 @@ from qgis_mcp.helpers import (
     make_layer_response,
     make_project_response,
     make_render_response,
+    with_optional,
 )
 from qgis_mcp.protocol import allowed_commands, token_required
 
@@ -1016,20 +1017,18 @@ async def zoom_to_layer(ctx: Context, layer_id: str, instance: str | None = None
 async def get_layer_features(
     ctx: Context,
     layer_id: str,
-    limit: int = 10,
+    limit: int | None = None,
     offset: int = 0,
     expression: str | None = None,
     include_geometry: bool = False,
     instance: str | None = None,
 ) -> dict[str, Any]:
-    if refusal := feature_limit_error(limit):
+    if limit is not None and (refusal := feature_limit_error(limit)):
         raise ToolError(refusal)
-    params = {
-        "layer_id": layer_id,
-        "limit": limit,
-        "offset": offset,
-        "include_geometry": include_geometry,
-    }
+    params = with_optional(
+        {"layer_id": layer_id, "offset": offset, "include_geometry": include_geometry},
+        limit=limit,
+    )
     if expression:
         params["expression"] = expression
     result = await _send("get_layer_features", params, instance=instance)
@@ -1883,18 +1882,18 @@ async def field_calculator(
     title="Get Unique Values",
     annotations=ToolAnnotations(readOnlyHint=True),
     description="Return the distinct values of a field. Use 'limit' to cap results "
-    "(-1 for all). Useful before building categorized symbology or filters.",
+    "(default 1000, -1 for all). Useful before building categorized symbology or filters.",
 )
 async def get_unique_values(
     ctx: Context,
     layer_id: str,
     field: str,
-    limit: int = 1000,
+    limit: int | None = None,
     instance: str | None = None,
 ) -> dict[str, Any]:
     return await _send(
         "get_unique_values",
-        {"layer_id": layer_id, "field": field, "limit": limit},
+        with_optional({"layer_id": layer_id, "field": field}, limit=limit),
         instance=instance,
     )
 
@@ -1946,24 +1945,25 @@ async def spatial_join(
     title="Render Map",
     annotations=ToolAnnotations(idempotentHint=True),
     description="Render the current map canvas to an image. Returns the image inline so you can see it. "
-    "Optionally saves to a file path on disk.",
+    "width and height are in pixels (default 800 x 600). Optionally saves to a file path on disk.",
 )
 async def render_map(
     ctx: Context,
-    width: int = 800,
-    height: int = 600,
+    width: int | None = None,
+    height: int | None = None,
     path: str | None = None,
     instance: str | None = None,
 ) -> list:
     await ctx.info("Rendering map...")
     await ctx.report_progress(0, 100)
-    params = {"width": width, "height": height}
+    params = with_optional({}, width=width, height=height)
     if path:
         params["path"] = path
     result = await _send("render_map_base64", params, timeout=TIMEOUT_LONG, instance=instance)
     await ctx.report_progress(100, 100)
 
-    return make_render_response(result, width, height, path)
+    # The size the plugin rendered, which a read cap may have set.
+    return make_render_response(result, result.get("width"), result.get("height"), path)
 
 
 # --- Code Execution ---
@@ -2725,21 +2725,21 @@ async def import_layer_to_connection(
     annotations=ToolAnnotations(destructiveHint=True),
     description="Run SQL directly on the database behind a saved connection (server-side, not a "
     "virtual layer - use execute_sql for that). Can modify the database: DDL/DML run as issued. "
-    "limit caps returned rows (-1 for all).",
+    "limit caps returned rows (default 100, -1 for all).",
 )
 async def execute_connection_sql(
     ctx: Context,
     provider: str,
     connection: str,
     sql: str,
-    limit: int = 100,
+    limit: int | None = None,
     instance: str | None = None,
 ) -> dict[str, Any]:
     if not await _confirm_destructive(ctx, f"Run SQL on connection '{connection}'?\n\n{sql}"):
         return {"ok": False, "message": "Cancelled by user"}
     return await _send(
         "execute_connection_sql",
-        {"provider": provider, "connection": connection, "sql": sql, "limit": limit},
+        with_optional({"provider": provider, "connection": connection, "sql": sql}, limit=limit),
         timeout=TIMEOUT_LONG,
         instance=instance,
     )
@@ -3178,20 +3178,22 @@ async def execute_sql(
     layer_name: str = "sql_result",
     geometry_field: str | None = None,
     uid_field: str | None = None,
-    limit: int = 1000,
+    limit: int | None = None,
     instance: str | None = None,
 ) -> dict:
     return await _send(
         "execute_sql",
-        {
-            "query": query,
-            "layers": layers,
-            "as_layer": as_layer,
-            "layer_name": layer_name,
-            "geometry_field": geometry_field,
-            "uid_field": uid_field,
-            "limit": limit,
-        },
+        with_optional(
+            {
+                "query": query,
+                "layers": layers,
+                "as_layer": as_layer,
+                "layer_name": layer_name,
+                "geometry_field": geometry_field,
+                "uid_field": uid_field,
+            },
+            limit=limit,
+        ),
         timeout=TIMEOUT_LONG,
         instance=instance,
     )
@@ -3224,23 +3226,20 @@ async def evaluate_expression(
     "The point and tolerance are in crs when given, else the project CRS; layers in another "
     "CRS are reprojected. tolerance (in those units) expands the search; 0 = exact hit. "
     "layer_ids limits the search (default: visible vector layers). limit caps features per "
-    "layer. Layers the point cannot be transformed into are listed in skipped_layers.",
+    "layer (default 10). Layers the point cannot be transformed into are listed in skipped_layers.",
 )
 async def identify_features(
     ctx: Context,
     point: list[float],
     tolerance: float = 0.0,
     layer_ids: list[str] | None = None,
-    limit: int = 10,
+    limit: int | None = None,
     crs: str | None = None,
     instance: str | None = None,
 ) -> dict:
-    params: dict[str, Any] = {
-        "point": point,
-        "tolerance": tolerance,
-        "layer_ids": layer_ids,
-        "limit": limit,
-    }
+    params: dict[str, Any] = with_optional(
+        {"point": point, "tolerance": tolerance, "layer_ids": layer_ids}, limit=limit
+    )
     if crs:
         params["crs"] = crs
     return await _send("identify_features", params, instance=instance)

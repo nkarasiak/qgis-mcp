@@ -184,6 +184,16 @@ class SystemHandlers:
                 }
             )
 
+        max_rows, max_side = self._read_caps
+        if max_rows is not None or max_side is not None:
+            checks.append(
+                {
+                    "name": "read_caps",
+                    "status": "ok",
+                    "detail": {"max_rows": max_rows, "max_image_side": max_side},
+                }
+            )
+
         audit_path = audit_log_path(os.environ)
         if audit_path is not None:
             checks.append({"name": "audit_log", "status": "ok", "detail": audit_path})

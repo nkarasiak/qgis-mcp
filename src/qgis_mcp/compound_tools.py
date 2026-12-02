@@ -32,6 +32,7 @@ from qgis_mcp.helpers import (
     make_layer_response,
     make_project_response,
     make_render_response,
+    with_optional,
 )
 
 # Appended to every compound tool description so agents know where the
@@ -465,15 +466,17 @@ def register_compound_tools(mcp: FastMCP, _send, _confirm_destructive):  # noqa:
     # ------------------------------------------------------------------
 
     async def features_get(ctx, kwargs):
-        limit = kwargs.get_int("limit", 10)
-        if refusal := feature_limit_error(limit):
+        limit = kwargs.get_int("limit", None)
+        if limit is not None and (refusal := feature_limit_error(limit)):
             raise ToolError(refusal)
-        payload = {
-            "layer_id": kwargs["layer_id"],
-            "limit": limit,
-            "offset": kwargs.get("offset", 0),
-            "include_geometry": kwargs.get("include_geometry", False),
-        }
+        payload = with_optional(
+            {
+                "layer_id": kwargs["layer_id"],
+                "offset": kwargs.get("offset", 0),
+                "include_geometry": kwargs.get("include_geometry", False),
+            },
+            limit=limit,
+        )
         if "expression" in kwargs:
             payload["expression"] = kwargs["expression"]
         return await _send("get_layer_features", payload)
@@ -674,12 +677,14 @@ def register_compound_tools(mcp: FastMCP, _send, _confirm_destructive):  # noqa:
             return {"ok": False, "message": "Cancelled by user"}
         return await _send(
             "execute_connection_sql",
-            {
-                "provider": kwargs["provider"],
-                "connection": kwargs["connection"],
-                "sql": sql,
-                "limit": kwargs.get("limit", 100),
-            },
+            with_optional(
+                {
+                    "provider": kwargs["provider"],
+                    "connection": kwargs["connection"],
+                    "sql": sql,
+                },
+                limit=kwargs.get("limit"),
+            ),
             timeout=TIMEOUT_LONG,
         )
 
@@ -895,13 +900,13 @@ def register_compound_tools(mcp: FastMCP, _send, _confirm_destructive):  # noqa:
     async def render_map(ctx, kwargs):
         await ctx.info("Rendering map...")
         await ctx.report_progress(0, 100)
-        payload = {"width": kwargs.get("width", 800), "height": kwargs.get("height", 600)}
+        payload = with_optional({}, width=kwargs.get("width"), height=kwargs.get("height"))
         path = kwargs.get("path")
         if path:
             payload["path"] = path
         result = await _send("render_map_base64", payload, timeout=TIMEOUT_LONG)
         await ctx.report_progress(100, 100)
-        return make_render_response(result, payload["width"], payload["height"], path)
+        return make_render_response(result, result.get("width"), result.get("height"), path)
 
     async def render_remove_layout(ctx, kwargs):
         name = kwargs["layout_name"]
@@ -1529,11 +1534,10 @@ def register_compound_tools(mcp: FastMCP, _send, _confirm_destructive):  # noqa:
         ),
         "unique_values": lambda ctx, kwargs: _send(
             "get_unique_values",
-            {
-                "layer_id": kwargs["layer_id"],
-                "field": kwargs["field"],
-                "limit": kwargs.get("limit", 1000),
-            },
+            with_optional(
+                {"layer_id": kwargs["layer_id"], "field": kwargs["field"]},
+                limit=kwargs.get("limit"),
+            ),
         ),
     }
 

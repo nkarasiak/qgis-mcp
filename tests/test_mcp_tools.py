@@ -976,7 +976,7 @@ async def test_get_unique_values(mock_connection):
     result = await srv.get_unique_values(make_ctx(), layer_id="lyr", field="type")
     assert result["count"] == 2
     mock_connection.send_command.assert_called_once_with(
-        "get_unique_values", {"layer_id": "lyr", "field": "type", "limit": 1000}, timeout=30
+        "get_unique_values", {"layer_id": "lyr", "field": "type"}, timeout=30
     )
 
 
