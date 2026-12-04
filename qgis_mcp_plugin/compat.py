@@ -24,6 +24,7 @@ from qgis.core import (
     QgsLabelingEngineSettings,
     QgsLayoutExporter,
     QgsMapLayer,
+    QgsMapSettings,
     QgsMessageLog,
     QgsProcessingAlgorithm,
     QgsProcessingParameterDefinition,
@@ -313,4 +314,12 @@ LAYOUT_UNIT_PIXELS = _enum(
     (Qgis, "LayoutUnit.Pixels"),
     (QgsUnitTypes, "LayoutUnit.LayoutPixels"),
     (QgsUnitTypes, "LayoutPixels"),
+)
+
+# ── Map settings flags ───────────────────────────────────────────────
+# Qgis.MapSettingsFlag is the scoped spelling; QgsMapSettings.ForceVectorOutput
+# is the legacy one.
+MAP_FORCE_VECTOR_OUTPUT = _enum(
+    (Qgis, "MapSettingsFlag.ForceVectorOutput"),
+    (QgsMapSettings, "ForceVectorOutput"),
 )

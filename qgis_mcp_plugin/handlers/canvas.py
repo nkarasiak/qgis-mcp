@@ -30,6 +30,7 @@ from ..compat import (
     LABELING_COLLECT_UNPLACED,
     LAYOUT_SUCCESS,
     LAYOUT_UNIT_PIXELS,
+    MAP_FORCE_VECTOR_OUTPUT,
     SIMPLIFY_ANTIALIAS,
     SIMPLIFY_GEOMETRY,
 )
@@ -208,13 +209,31 @@ class CanvasHandlers:
             raise CommandError("Layout pixel unit enum is not available on this QGIS build")
         converter = QgsLayoutMeasurementConverter()
         converter.setDpi(resolved_dpi)
-        px_size = converter.convert(map_item.sizeWithUnits(), LAYOUT_UNIT_PIXELS)
+
+        def px_size_of(item):
+            return converter.convert(item.sizeWithUnits(), LAYOUT_UNIT_PIXELS)
+
+        def px_area_of(item):
+            size = px_size_of(item)
+            return size.width() * size.height()
+
+        if not map_item_id:
+            # The first map item is often an inset or locator map; the
+            # largest one is the map the caller most likely means.
+            map_item = self._largest_layout_map(layout, px_area_of)
+
+        px_size = px_size_of(map_item)
         ms = map_item.mapSettings(
             map_item.extent(),
             QSizeF(px_size.width(), px_size.height()),
             resolved_dpi,
             True,
         )
+        # mapSettings() forces vector output (meant for PDF/SVG export). The
+        # parallel render job ignores that flag and logs a warning on every
+        # call; label placement does not depend on it, so clear it.
+        if MAP_FORCE_VECTOR_OUTPUT is not None:
+            ms.setFlag(MAP_FORCE_VECTOR_OUTPUT, False)
         return ms, resolved_dpi, map_item
 
     def _canvas_diagnostic_settings(self, dpi, width, height):

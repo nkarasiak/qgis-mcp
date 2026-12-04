@@ -51,6 +51,7 @@ class FakeMapSettings:
             self._les = FakeLabelingSettings(other._les._flags)
             self._crs = other._crs
             self._tc = other._tc
+            self._flags = dict(other._flags)
         else:
             self._layers = []
             self._extent = None
@@ -60,6 +61,13 @@ class FakeMapSettings:
             self._les = FakeLabelingSettings()
             self._crs = None
             self._tc = None
+            self._flags = {}
+
+    def setFlag(self, flag, enabled=True):
+        self._flags[flag] = enabled
+
+    def testFlag(self, flag):
+        return self._flags.get(flag, False)
 
     def layers(self):
         return list(self._layers)
@@ -220,6 +228,7 @@ def diag_env(plugin_handlers, monkeypatch):
     monkeypatch.setattr(cmod, "QSizeF", FakeSize)
     monkeypatch.setattr(cmod, "LABELING_COLLECT_UNPLACED", 128)
     monkeypatch.setattr(cmod, "LAYOUT_UNIT_PIXELS", 7)
+    monkeypatch.setattr(cmod, "MAP_FORCE_VECTOR_OUTPUT", 16)
 
     state = {"labels": [], "errors": [], "jobs": [], "timed_out": False, "converter_dpis": []}
     for cls in (FakeRenderJob, FakeTimer, FakeConverter):
@@ -350,6 +359,78 @@ def test_layout_mode_converts_size_to_pixels_and_uses_layout_dpi(diag_env, monke
     assert round(h_px) == round(140.0 / 25.4 * 300.0)
     assert dpi == 300.0
     assert include_layers is True
+
+
+class FakeLayoutMap:
+    """A layout map item whose mapSettings() forces vector output, like QGIS."""
+
+    def __init__(self, item_id, w_mm, h_mm, layers):
+        self._id = item_id
+        self._size = FakeSize(w_mm, h_mm)
+        self._layers = layers
+
+    def id(self):
+        return self._id
+
+    def uuid(self):
+        return f"uuid-{self._id}"
+
+    def extent(self):
+        return f"{self._id}-extent"
+
+    def sizeWithUnits(self):
+        return self._size
+
+    def mapSettings(self, extent, size_px, dpi, include_layers):
+        ms = FakeMapSettings()
+        ms.setLayers(self._layers)
+        ms.setExtent(extent)
+        ms.setOutputDpi(dpi)
+        ms.setFlag(16, True)  # ForceVectorOutput
+        return ms
+
+
+def _multi_map_layout(diag_env, monkeypatch):
+    """A layout whose first map item is a small inset, as in many printed maps."""
+    monkeypatch.setattr(diag_env.lmod, "QgsLayoutItemMap", FakeLayoutMap)
+    layers = [diag_env.layers["poi"], diag_env.layers["loc"]]
+    layout = MagicMock()
+    layout.items.return_value = [
+        "not-a-map",
+        FakeLayoutMap("inset", 60.0, 60.0, layers),
+        FakeLayoutMap("main_map", 400.0, 300.0, layers),
+        FakeLayoutMap("locator", 80.0, 90.0, layers),
+    ]
+    layout.renderContext.return_value.dpi.return_value = 300.0
+    diag_env.project.layoutManager.return_value.layoutByName.return_value = layout
+
+
+def test_layout_mode_defaults_to_largest_map_not_first(diag_env, monkeypatch):
+    _multi_map_layout(diag_env, monkeypatch)
+
+    result = diag_env.server.get_label_diagnostics(layout_name="A2 Map")
+
+    assert result["map_item_id"] == "main_map"
+    assert diag_env.state["jobs"][-1].ms._extent == "main_map-extent"
+
+
+def test_layout_mode_explicit_map_item_id_still_wins(diag_env, monkeypatch):
+    _multi_map_layout(diag_env, monkeypatch)
+
+    result = diag_env.server.get_label_diagnostics(layout_name="A2 Map", map_item_id="inset")
+
+    assert result["map_item_id"] == "inset"
+    assert diag_env.state["jobs"][-1].ms._extent == "inset-extent"
+
+
+def test_layout_mode_clears_force_vector_output(diag_env, monkeypatch):
+    # The parallel render job ignores ForceVectorOutput and logs a warning on
+    # every call, so the diagnostics copy must not carry it.
+    _multi_map_layout(diag_env, monkeypatch)
+
+    diag_env.server.get_label_diagnostics(layout_name="A2 Map")
+
+    assert diag_env.state["jobs"][-1].ms.testFlag(16) is False
 
 
 def test_layer_ids_filters_results_without_removing_layers_from_render(diag_env):
