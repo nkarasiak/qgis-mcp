@@ -30,11 +30,14 @@ that follows the tag push, not something the Action does:
 gh release edit v<version> --notes-file <path>
 ```
 
-Match v0.14.0 and v0.14.1: short prose, one bold lead per change stating what
-was broken, backticked identifiers, a closing line crediting the reporter and
-the issue. These notes are fuller than the `changelog=` block in
-`qgis_mcp_plugin/metadata.txt`, which the Plugin Manager caps at a few terse
-lines. Write both; they are not the same text.
+Match v0.16.0: condensed. One bold lead per feature (or group of related
+features) followed by one to three sentences, small fixes folded into a single
+**Fixes.** paragraph of one sentence each, backticked identifiers, issue refs,
+and a closing `Thanks to @a (#..) and @b (#..).` line. No intro paragraph, no
+implementation detail. Aim for roughly 1,000–1,500 characters. These notes are
+still fuller than the `changelog=` block in `qgis_mcp_plugin/metadata.txt`,
+which the Plugin Manager caps at a few terse lines. Write both; they are not
+the same text.
 
 ## Publishing to plugins.qgis.org
 
