@@ -575,5 +575,5 @@ async def test_compound_render_label_diagnostics_dispatches_and_rejects_typos():
             "render",
             {"action": "label_diagnostics", "params": {"bogus": 1}},
         )
-        assert res.isError
+        assert res.isError if hasattr(res, "isError") else res.is_error
         assert "bogus" in res.content[0].text
