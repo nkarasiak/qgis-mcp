@@ -227,6 +227,11 @@ class ProcessingHandlers:
         """
         import processing
 
+        # runAndLoadResults dereferences an unknown algorithm before checking it
+        # ("'NoneType' object has no attribute 'parameterDefinitions'").
+        registry = QgsApplication.processingRegistry()
+        if isinstance(algorithm, str) and registry.algorithmById(algorithm) is None:
+            raise CommandError(f"Algorithm not found: {algorithm}")
         if feedback is None:
             feedback = _ResponsiveFeedback(self._PROCESSING_TIMEOUT)
         declared = dict(parameters)

@@ -170,3 +170,7 @@ def test_plugin_info_finds_the_plugin_folder(system, plugin_handlers, monkeypatc
     assert info["path"] == str(tmp_path / "demo")
     assert info["version"] == "1.0"
     assert info["author"] == ""
+    listed = system.list_plugins()["plugins"]
+    assert listed == [
+        {"name": "demo", "enabled": True, "version": "1.0", "path": str(tmp_path / "demo")}
+    ]

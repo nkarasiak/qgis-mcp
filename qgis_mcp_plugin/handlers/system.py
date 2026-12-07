@@ -92,6 +92,18 @@ class _ReraiseDeadline(ast.NodeTransformer):
         return node
 
 
+def _plugin_meta(name, key):
+    # QGIS answers a key metadata.txt lacks with the string "__error__".
+    value = pluginMetadata(name, key)
+    return "" if value in (None, "__error__") else value
+
+
+def _plugin_folder(name):
+    # "path" is no metadata.txt key: look for the folder where QGIS loads plugins.
+    folders = (os.path.join(root, name) for root in plugin_paths)
+    return next((f for f in folders if os.path.isdir(f)), "")
+
+
 class SystemHandlers:
     """QGIS health, versions, message log, plugin list and settings."""
 
@@ -364,8 +376,8 @@ class SystemHandlers:
             {
                 "name": name,
                 "enabled": name in active_plugins,
-                "version": pluginMetadata(name, "version") or "",
-                "path": pluginMetadata(name, "path") or "",
+                "version": _plugin_meta(name, "version"),
+                "path": _plugin_folder(name),
             }
             for name in sorted(names)
         ]
@@ -376,20 +388,13 @@ class SystemHandlers:
         if plugin_name not in available_plugins and plugin_name not in active_plugins:
             raise CommandError(f"Plugin not found: {plugin_name}")
 
-        def meta(key):
-            # QGIS answers a key metadata.txt lacks with the string "__error__".
-            value = pluginMetadata(plugin_name, key)
-            return "" if value in (None, "__error__") else value
-
-        # "path" is no metadata.txt key: look for the folder where QGIS loads plugins.
-        folders = (os.path.join(root, plugin_name) for root in plugin_paths)
         return {
             "name": plugin_name,
             "enabled": plugin_name in active_plugins,
-            "version": meta("version"),
-            "description": meta("description"),
-            "author": meta("author"),
-            "path": next((f for f in folders if os.path.isdir(f)), ""),
+            "version": _plugin_meta(plugin_name, "version"),
+            "description": _plugin_meta(plugin_name, "description"),
+            "author": _plugin_meta(plugin_name, "author"),
+            "path": _plugin_folder(plugin_name),
         }
 
     @command

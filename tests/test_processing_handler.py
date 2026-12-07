@@ -201,6 +201,18 @@ def test_run_alg_callers_get_the_reason_as_a_command_error(
     assert "Invalid band number for BAND (5)" in str(excinfo.value)
 
 
+def test_unknown_algorithm_is_named_before_runAndLoadResults_trips_on_it(
+    processing, plugin_handlers, monkeypatch
+):
+    server, calls = processing
+    registry = plugin_handlers.processing.QgsApplication.processingRegistry.return_value
+    monkeypatch.setattr(registry.algorithmById, "return_value", None)
+
+    with pytest.raises(plugin_handlers.processing.CommandError, match="not found: gdal:translate"):
+        server.execute_processing("gdal:translate", {"OUTPUT": "/tmp/o.tif"}, load_results=True)
+    assert calls["runner"] is None
+
+
 def test_batch_run_error_carries_the_reason(processing, monkeypatch):
     server, _ = processing
     monkeypatch.setattr(sys.modules["processing"], "run", _failing_run("bad input"))
