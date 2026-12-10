@@ -455,7 +455,7 @@ class LayerHandlers:
         applied = coerce(value)
         getattr(layer, setter)(applied)
 
-        self.iface.mapCanvas().refresh()
+        self._refresh_canvas()
         # The coerced value, so the caller sees what was set, not what was sent.
         return {"ok": True, "property": property, "value": applied}
 
@@ -738,7 +738,7 @@ class LayerHandlers:
             raise CommandError(f"Failed to apply style, previous style restored: {message}")
 
         layer.triggerRepaint()
-        self.iface.layerTreeView().refreshLayerSymbology(layer.id())
+        self._refresh_symbology(layer.id())
         return {"ok": True, "renderer": loaded, "message": message}
 
     @command

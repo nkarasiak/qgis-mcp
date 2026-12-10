@@ -121,7 +121,7 @@ class StyleHandlers:
         layer.setRenderer(getattr(self, builder)(layer, field, classes, color_ramp))
 
         layer.triggerRepaint()
-        self.iface.layerTreeView().refreshLayerSymbology(layer.id())
+        self._refresh_symbology(layer.id())
         return {"ok": True}
 
     _SHADER_INTERPOLATION: ClassVar[dict] = {
@@ -309,7 +309,7 @@ class StyleHandlers:
 
         layer.setRenderer(renderer)
         layer.triggerRepaint()
-        self.iface.layerTreeView().refreshLayerSymbology(layer.id())
+        self._refresh_symbology(layer.id())
         applied = {"style_type": style_type}
         applied.update(used)
         return {"ok": True, "layer_id": layer.id(), "applied": applied}

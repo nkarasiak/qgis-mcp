@@ -68,7 +68,7 @@ class ProjectHandlers:
         file_name = project.fileName()
         ok, unavailable = self._read_project(path)
         if ok:
-            self.iface.mapCanvas().refresh()
+            self._refresh_canvas()
             QgsMessageLog.logMessage(f"Project loaded: {path}", self.LOG_TAG, MSG_INFO)
             response = {"loaded": path, "layer_count": len(project.mapLayers())}
             if unavailable:
