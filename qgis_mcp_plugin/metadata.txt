@@ -21,7 +21,7 @@ about=Socket server plugin that exposes QGIS operations to LLMs through the
     - Non-blocking TCP socket server with length-prefixed framing
     - Toolbar button with port configuration dropdown
 
-version=0.16.0
+version=0.16.1
 author=Nicolas Karasiak
 email=nicart@gmail.com
 tags=mcp,ai,claude,llm,automation,socket,remote
@@ -33,7 +33,10 @@ category=Plugins
 icon=icons/icon.png
 experimental=False
 deprecated=False
-changelog=0.16.0 : Opt-in restricted mode (QGIS_MCP_MODE, ALLOW/DENY, REQUIRE_TOKEN), audit
+changelog=0.16.1 : render_map no longer waits out its timeout on a canvas never drawn (#72);
+    commands no longer fail after changing the project when there is no QGIS window (#73);
+    failed save, processing and atlas commands leave nothing behind. Thanks to @mycaule.
+    0.16.0 : Opt-in restricted mode (QGIS_MCP_MODE, ALLOW/DENY, REQUIRE_TOKEN), audit
     log and read caps (#63). New get_label_diagnostics tool (#69). The token is
     hidden from env() expressions; Apply Config pins the matching server release.
     Thanks to @mycaule and @Pongelupe.
