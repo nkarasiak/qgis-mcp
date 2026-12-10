@@ -78,6 +78,9 @@ class FakeMapSettings:
     def setExtent(self, extent):
         self._extent = extent
 
+    def hasValidSettings(self):
+        return True
+
     def outputSize(self):
         return self._size
 
@@ -155,6 +158,10 @@ class FakeRenderJob:
         if not self.state["timed_out"]:
             for cb in self._callbacks:
                 cb()
+
+    def isActive(self):
+        # Finished inside start() unless the render is made to time out.
+        return self.state["timed_out"]
 
     def cancelWithoutBlocking(self):
         self.cancelled = True

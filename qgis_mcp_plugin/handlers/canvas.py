@@ -117,6 +117,15 @@ class CanvasHandlers:
 
     def _run_render_job(self, map_settings):
         """Run a QgsMapRendererParallelJob with a non-blocking timeout."""
+        # Settings QGIS can't render (no extent yet, or no output size: a canvas
+        # that has never been drawn) make the job finish inside start(), so its
+        # finished signal fires before loop.exec() and the loop then waited out
+        # the whole timeout, on every call.
+        if not map_settings.hasValidSettings():
+            raise CommandError(
+                "Nothing to render: the map has no valid extent or size yet. "
+                "Zoom to a layer or set the canvas extent first."
+            )
         render = QgsMapRendererParallelJob(map_settings)
 
         # Use QEventLoop + QTimer for non-blocking wait with timeout.
@@ -131,7 +140,10 @@ class CanvasHandlers:
         timeout_timer.start(self._RENDER_TIMEOUT * 1000)
 
         render.start()
-        loop.exec()
+        # A job can still finish inside start(); waiting on the loop would then
+        # last until the timeout.
+        if render.isActive():
+            loop.exec()
 
         timeout_timer.stop()
         if timed_out:
