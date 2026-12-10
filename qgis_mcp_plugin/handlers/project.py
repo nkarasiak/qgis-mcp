@@ -56,11 +56,16 @@ class ProjectHandlers:
             raise CommandError("No project path specified and no current project path")
 
         save_path = path or project.fileName()
+        file_name, dirty = project.fileName(), project.isDirty()
         if project.write(save_path):
             QgsMessageLog.logMessage(f"Project saved: {save_path}", self.LOG_TAG, MSG_INFO)
             return {"saved": save_path}
-        else:
-            raise CommandError(f"Failed to save project to {save_path}{_project_error(project)}")
+        error = _project_error(project)
+        # write(path) adopts the path before writing: a failed save left the
+        # project pointing at it, and the next plain save_project() went there.
+        project.setFileName(file_name)
+        project.setDirty(dirty)
+        raise CommandError(f"Failed to save project to {save_path}{error}")
 
     @command
     def load_project(self, path, **kwargs):

@@ -208,7 +208,7 @@ class ProcessingHandlers:
         feedback = _ResponsiveFeedback(self._PROCESSING_TIMEOUT)
         return self._run_alg(algorithm, parameters, feedback), _warnings(feedback)
 
-    def _run_alg(self, algorithm, parameters, feedback=None, load=False, context=None):
+    def _run_alg(self, algorithm, parameters, feedback=None, load=False, context=None, before=None):
         """Run *algorithm*, raising when it did not actually produce its output.
 
         ``processing.run()`` returns an algorithm's declared outputs whether or
@@ -236,6 +236,9 @@ class ProcessingHandlers:
             feedback = _ResponsiveFeedback(self._PROCESSING_TIMEOUT)
         declared = dict(parameters)
         existing = self._output_files_before(algorithm, declared)
+        project = QgsProject.instance()
+        if load and before is None:  # the project's layer ids before the run
+            before = set(project.mapLayers())
         runner = processing.runAndLoadResults if load else processing.run
         timeout_message = (
             f"Processing cancelled after {feedback.budget:g}s. Pass a larger 'timeout', "
@@ -253,11 +256,25 @@ class ProcessingHandlers:
             # Also puts back the real mtime of every file the run left alone.
             stale = self._unchanged_outputs(existing)
         if feedback.timed_out:
-            raise CommandError(timeout_message)
-        failure = self._output_failure(algorithm, declared, stale, feedback, result)
+            failure = timeout_message
+        else:
+            failure = self._output_failure(algorithm, declared, stale, feedback, result)
         if failure:
+            if load:
+                # runAndLoadResults loads only once the algorithm has returned,
+                # so a cancelled run's partial outputs are in the project: the
+                # caller reads the error as "nothing happened" and a retry would
+                # load them twice.
+                # ponytail: also takes a layer the user added by hand during the
+                # run (the event loop is pumped); watching layersAdded would be exact.
+                new = set(project.mapLayers()) - before - self._job_layer_ids()
+                project.removeMapLayers(list(new))
             raise CommandError(failure)
         return result
+
+    def _job_layer_ids(self):
+        """Layers background jobs loaded: a run pumps the event loop, where one can finish."""
+        return {lyr["id"] for job in self._jobs.values() for lyr in job.get("loaded_layers", ())}
 
     def _output_failure(self, algorithm, declared, stale, feedback, results=None):
         """Why a run that reported success did not produce its outputs, or None."""
@@ -396,7 +413,7 @@ class ProcessingHandlers:
             project = QgsProject.instance()
             before = set(project.mapLayers()) if load_results else ()
             result = self._run_alg(
-                algorithm, parameters, feedback, load=load_results, context=context
+                algorithm, parameters, feedback, load=load_results, context=context, before=before
             )
             response = {
                 "algorithm": algorithm,
@@ -405,9 +422,7 @@ class ProcessingHandlers:
             if load_results:
                 # The run pumps the event loop, where a finishing background job
                 # adds its own layers; they are not this run's (as in _dispatch).
-                before |= {
-                    lyr["id"] for job in self._jobs.values() for lyr in job.get("loaded_layers", ())
-                }
+                before |= self._job_layer_ids()
                 # Which layers appeared is the provider-agnostic answer: only
                 # sink/vector/raster destinations are loaded, and the name QGIS
                 # gives them is not the caller's output value.

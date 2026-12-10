@@ -304,6 +304,10 @@ class LayoutHandlers:
         """Configure the atlas of a print layout (coverage layer, filter, sort)."""
         layer = self._get_vector_layer(coverage_layer)
         layout = self._get_layout(layout_name)
+        # Before any setter: a bad filter used to leave the atlas half-configured
+        # (enabled, new coverage layer, filtering on) behind the error.
+        if filter_expression:
+            self._check_filter_expression(layer, filter_expression)
         atlas = layout.atlas()
         atlas.setEnabled(bool(enabled))
         atlas.setCoverageLayer(layer)
@@ -336,7 +340,11 @@ class LayoutHandlers:
         atlas = layout.atlas()
         if not atlas.enabled():
             raise CommandError("Atlas not enabled; call configure_atlas first")
-        atlas.updateFeatures()
+        # QGIS fails an empty atlas with an empty error string.
+        if not atlas.updateFeatures():
+            raise CommandError(
+                "Atlas has no features: the coverage layer is empty or the filter matches none"
+            )
         fmt = format.lower()
         if fmt == "pdf":
             settings = QgsLayoutExporter.PdfExportSettings()

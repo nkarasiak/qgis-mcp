@@ -768,3 +768,47 @@ def test_loaded_layers_leave_out_what_a_background_job_loaded_meanwhile(
     )
 
     assert response["loaded_layers"] == [{"id": "new_1", "name": "Buffered"}]
+
+
+def _load_and_time_out(plugin_handlers, monkeypatch, raises):
+    """A runAndLoadResults whose deadline passes; it either raises or returns, loaded."""
+
+    def run_and_load_results(algorithm, parameters, feedback=None, context=None):
+        feedback.timed_out = True
+        if raises:
+            raise Exception("Processing cancelled")
+        return {"OUTPUT": "new_1"}
+
+    monkeypatch.setattr(sys.modules["processing"], "runAndLoadResults", run_and_load_results)
+    project = _project(
+        plugin_handlers,
+        monkeypatch,
+        {"old_1": _Layer("cities")},
+        {"old_1": _Layer("cities"), "new_1": _Layer("Buffered")},
+    )
+    project.removeMapLayers.reset_mock()  # the stub project is shared across tests
+    return project
+
+
+def test_a_run_that_returns_after_its_deadline_removes_what_it_loaded(
+    processing, plugin_handlers, monkeypatch
+):
+    """Otherwise the caller reads the timeout as "nothing happened" and a retry loads twice."""
+    server, _ = processing
+    project = _load_and_time_out(plugin_handlers, monkeypatch, raises=False)
+
+    with pytest.raises(plugin_handlers.processing.CommandError, match="cancelled after"):
+        server._run_alg("native:buffer", {"INPUT": "c", "OUTPUT": "TEMPORARY_OUTPUT"}, load=True)
+
+    project.removeMapLayers.assert_called_once_with(["new_1"])
+
+
+def test_a_run_that_raises_removes_nothing(processing, plugin_handlers, monkeypatch):
+    """QGIS loads only after the algorithm returns: a new layer is the user's."""
+    server, _ = processing
+    project = _load_and_time_out(plugin_handlers, monkeypatch, raises=True)
+
+    with pytest.raises(plugin_handlers.processing.CommandError, match="cancelled after"):
+        server._run_alg("native:buffer", {"INPUT": "c", "OUTPUT": "TEMPORARY_OUTPUT"}, load=True)
+
+    project.removeMapLayers.assert_not_called()

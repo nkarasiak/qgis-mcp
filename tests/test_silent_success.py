@@ -92,7 +92,8 @@ def test_layout_map_lookup_finds_by_id_and_defaults_to_the_first(server, layout_
     assert server._find_layout_map(layout_with_maps).id() == "main"
 
 
-def test_atlas_filter_syntax_error_is_reported(server, project, vector, CommandError):
+def test_atlas_filter_syntax_error_is_reported(server, project, vector, CommandError, monkeypatch):
+    monkeypatch.setattr(server, "_check_filter_expression", lambda layer, expression: None)
     layout = project.layoutManager.return_value.layoutByName.return_value
     layout.atlas.return_value.setFilterExpression.return_value = (False, "unexpected EQ")
 
@@ -226,6 +227,17 @@ def test_save_project_failure_carries_project_error(server, project, CommandErro
 
     with pytest.raises(CommandError, match="Unable to open file for writing"):
         server.save_project("/ro/p.qgz")
+
+
+def test_a_failed_save_keeps_the_project_file_name(server, project, CommandError):
+    """write(path) adopts the path before writing, even when the write then fails."""
+    project.fileName.return_value = "/home/me/p.qgz"
+    project.write.return_value = False
+
+    with pytest.raises(CommandError):
+        server.save_project("/ro/p.qgz")
+
+    project.setFileName.assert_called_with("/home/me/p.qgz")
 
 
 def test_layout_export_failure_carries_exporter_message(
@@ -410,8 +422,9 @@ def test_bookmark_that_qgis_refuses_is_reported(server, project, plugin_handlers
         server.add_bookmark("site", 0, 0, 1, 1)
 
 
-def test_atlas_reconfigured_without_filter_or_sort_drops_them(server, project, vector):
+def test_atlas_reconfigured_without_filter_or_sort_drops_them(server, project, vector, monkeypatch):
     """A second call without a filter kept the first call's, and count reflected it."""
+    monkeypatch.setattr(server, "_check_filter_expression", lambda layer, expression: None)
     atlas = project.layoutManager.return_value.layoutByName.return_value.atlas.return_value
     atlas.setFilterExpression.return_value = (True, "")
     server.configure_atlas("L", "lid", filter_expression='"a" = 1', sort_expression='"a"')
