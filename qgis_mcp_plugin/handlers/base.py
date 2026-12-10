@@ -21,6 +21,20 @@ from ..errors import CommandError, LayerNotFound, WrongLayerType
 class HandlerBase:
     """Layer lookup and value conversion used by every other mixin."""
 
+    # Without a QGIS window there is no iface (QgisMCPServer's default, PyQGIS
+    # offscreen). A command that has already changed the project must not then
+    # fail on refreshing a view that doesn't exist: the caller would read the
+    # error as "nothing happened" and retry.
+    def _refresh_canvas(self):
+        """Redraw the map canvas, when there is one."""
+        if getattr(self, "iface", None) is not None:
+            self.iface.mapCanvas().refresh()
+
+    def _refresh_symbology(self, layer_id):
+        """Redraw a layer's legend in the Layers panel, when there is one."""
+        if getattr(self, "iface", None) is not None:
+            self.iface.layerTreeView().refreshLayerSymbology(layer_id)
+
     @classmethod
     def _read_project(cls, path):
         """``QgsProject.read(path)``, never blocked on the unavailable-layers dialog.

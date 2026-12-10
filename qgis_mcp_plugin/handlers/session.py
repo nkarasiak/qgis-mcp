@@ -220,7 +220,7 @@ class SessionHandlers:
                 layer.setSubsetString(subset)
             layer.updateExtents()
         project.setDirty(True)
-        self.iface.mapCanvas().refresh()
+        self._refresh_canvas()
         self._journal.clear()
         self._journal.extend(checkpoint["journal"])
         self._journal_truncated = checkpoint["journal_truncated"]
