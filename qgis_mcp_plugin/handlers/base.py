@@ -22,6 +22,17 @@ from ..compat import LAYER_RASTER, LAYER_VECTOR
 from ..errors import CommandError, LayerNotFound, WrongLayerType
 
 
+def _mentions(value, names):
+    """Whether *value* (a processing parameter, possibly nested) is one of *names*."""
+    if isinstance(value, str):
+        return value in names
+    if isinstance(value, dict):
+        return any(_mentions(v, names) for v in value.values())
+    if isinstance(value, (list, tuple)):
+        return any(_mentions(v, names) for v in value)
+    return False
+
+
 class _QuietCredentials(QgsCredentials):
     """Refuse every credential request instead of opening the Enter Credentials dialog."""
 
@@ -92,6 +103,27 @@ class HandlerBase:
         """Redraw a layer's legend in the Layers panel, when there is one."""
         if getattr(self, "iface", None) is not None:
             self.iface.layerTreeView().refreshLayerSymbology(layer_id)
+
+    def _refuse_while_jobs_run(self, action, layer=None):
+        """Raise if a background processing job is running that *action* would pull the rug from.
+
+        A job's QgsProcessingAlgRunnerTask declares no dependent layers, so
+        QGIS lets the project change under it: the worker thread can be reading
+        a layer the main thread deletes, and a job with load_results adds its
+        outputs to whatever project is open when it ends. With *layer*, only
+        jobs whose parameters name it (id, name or source) count.
+        """
+        running = [j for j in getattr(self, "_jobs", {}).values() if j["state"] == "running"]
+        if layer is not None:
+            names = {layer.id(), layer.name(), layer.source()}
+            running = [j for j in running if _mentions(j.get("parameters"), names)]
+        if running:
+            ids = ", ".join(j["id"] for j in running)
+            raise CommandError(
+                f"Cannot {action} while background processing job(s) {ids} "
+                f"{'use it' if layer is not None else 'run'}: wait for them "
+                "(get_processing_job) or cancel_processing_job first"
+            )
 
     @classmethod
     def _read_project(cls, path):

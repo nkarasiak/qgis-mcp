@@ -144,7 +144,9 @@ class LayerHandlers:
 
     @command
     def remove_layer(self, layer_id, **kwargs):
-        layer_name = self._layer(layer_id).name()
+        layer = self._layer(layer_id)
+        self._refuse_while_jobs_run("remove this layer", layer)
+        layer_name = layer.name()
         QgsProject.instance().removeMapLayer(layer_id)
         QgsMessageLog.logMessage(f"Layer removed: {layer_name}", self.LOG_TAG, MSG_INFO)
         return {"ok": True}

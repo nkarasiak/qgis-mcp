@@ -209,6 +209,7 @@ class SessionHandlers:
         if checkpoint is None:
             known = ", ".join(self._checkpoints) or "none"
             raise CommandError(f"No checkpoint {checkpoint_id!r}. Known checkpoints: {known}")
+        self._refuse_while_jobs_run("restore a checkpoint")
         project = QgsProject.instance()
         file_name = project.fileName()
         ok, unavailable = self._read_project(checkpoint["path"])

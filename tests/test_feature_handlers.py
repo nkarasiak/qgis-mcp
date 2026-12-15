@@ -373,7 +373,7 @@ def project_server(plugin_handlers, monkeypatch):
     qgs_project = MagicMock(**{"instance.return_value": project})
     monkeypatch.setattr(plugin_handlers.project, "QgsProject", qgs_project)
 
-    class Server(plugin_handlers.project.ProjectHandlers):
+    class Server(plugin_handlers.project.ProjectHandlers, plugin_handlers.base.HandlerBase):
         LOG_TAG = "test"
         iface = MagicMock()
 

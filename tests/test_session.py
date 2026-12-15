@@ -463,3 +463,65 @@ def test_layer_loads_never_open_the_credentials_dialog(server, plugin_handlers, 
     assert server._add_layer("dbname='x' table=t", "t", "postgres", layer_class, "Vector") is layer
     assert len(seen) == 1 and isinstance(seen[0], base._QuietCredentials)
     assert base.QgsCredentials.instance() == "gui-dialog"
+
+
+def _running_job(server, algorithm, monkeypatch, params):
+    monkeypatch.setattr(server, "_missing_outputs", lambda alg, p: [])
+    return server.start_processing_job("native:buffer", params)
+
+
+@pytest.mark.parametrize(
+    "replace",
+    [
+        lambda s: s.load_project("/p.qgz"),
+        lambda s: s.restore_checkpoint("cp1"),
+        lambda s: s.create_new_project("/n.qgz"),
+    ],
+)
+def test_the_project_is_not_replaced_under_a_running_job(
+    server, algorithm, plugin_handlers, monkeypatch, replace
+):
+    """The worker thread could be reading layers the main thread deletes."""
+    server.iface = MagicMock()
+    job = _running_job(server, algorithm, monkeypatch, {"INPUT": "a", "OUTPUT": "/tmp/o.gpkg"})
+    read = MagicMock()
+    monkeypatch.setattr(server, "_read_project", read)
+    server._checkpoints["cp1"] = {"path": "/cp1.qgz"}
+
+    with pytest.raises(
+        plugin_handlers.base.CommandError, match=f"{job['id']}.*cancel_processing_job"
+    ):
+        replace(server)
+    read.assert_not_called()
+    server.iface.newProject.assert_not_called()
+
+    # Finished, it no longer blocks anything.
+    server._finish_job(server._jobs[job["id"]], True, {"OUTPUT": "/tmp/o.gpkg"})
+    _project_at(plugin_handlers, monkeypatch, "")
+    read.return_value = (True, [])
+    server.load_project("/p.qgz")
+    server.stop()
+
+
+def test_only_a_layer_a_running_job_uses_is_kept_from_removal(
+    server, algorithm, plugin_handlers, monkeypatch
+):
+    _running_job(server, algorithm, monkeypatch, {"INPUT": ["roads_1"], "OUTPUT": "/tmp/o.gpkg"})
+    project = MagicMock()
+    monkeypatch.setattr(plugin_handlers.layers.QgsProject, "instance", lambda: project)
+
+    def layer(lid, name):
+        lyr = MagicMock()
+        lyr.id.return_value, lyr.name.return_value, lyr.source.return_value = lid, name, f"/{name}"
+        return lyr
+
+    monkeypatch.setattr(
+        server, "_layer", lambda lid: layer(lid, {"roads_1": "roads"}.get(lid, "x"))
+    )
+    with pytest.raises(plugin_handlers.base.CommandError, match="use it"):
+        server.remove_layer("roads_1")
+    project.removeMapLayer.assert_not_called()
+
+    assert server.remove_layer("rivers_2") == {"ok": True}
+    project.removeMapLayer.assert_called_once_with("rivers_2")
+    server.stop()

@@ -69,6 +69,7 @@ class ProjectHandlers:
 
     @command
     def load_project(self, path, **kwargs):
+        self._refuse_while_jobs_run("load a project")
         project = QgsProject.instance()
         file_name = project.fileName()
         ok, unavailable = self._read_project(path)
@@ -92,6 +93,7 @@ class ProjectHandlers:
         # applies, leaving no CRS and ellipsoid NONE so every later measurement
         # was planimetric. It also only ran for a saved project, so an unsaved
         # one's layers carried over into the "empty" project.
+        self._refuse_while_jobs_run("create a new project")
         if not self.iface.newProject(False):
             raise CommandError("QGIS did not create a new project")
         project = QgsProject.instance()
