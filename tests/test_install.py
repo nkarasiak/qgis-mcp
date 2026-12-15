@@ -3,8 +3,12 @@
 import argparse
 import ast
 import json
+import os
+import stat
 import sys
 from pathlib import Path
+
+import pytest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
@@ -312,26 +316,30 @@ def test_non_interactive_never_deletes_a_real_plugin_directory(tmp_path):
 class _FakeCli:
     """Stands in for `claude mcp ...`: add refuses an existing name, like the real one."""
 
-    def __init__(self, existing=None, add_works=True):
+    def __init__(self, existing=None, add_works=True, env=""):
         self.entry = existing
         self.add_works = add_works
+        self.env = env
         self.calls = []
 
     def __call__(self, argv, **kwargs):
         verb = argv[2]
         self.calls.append(verb)
-        ok, out = True, ""
+        ok, out, err = True, "", ""
         if verb == "add":
             ok = self.entry is None and self.add_works
             if ok:
                 self.entry = "new"
+            elif self.entry is not None:
+                err = "MCP server qgis already exists in user config"
+            else:
+                err = "error: invalid argument"
         elif verb == "remove":
             self.entry = None
         elif verb == "get":
-            ok, out = self.entry is not None, f"qgis:\n  command: {self.entry}"
-        return __import__("subprocess").CompletedProcess(
-            argv, 0 if ok else 1, out, "" if ok else "err"
-        )
+            ok = self.entry is not None
+            out = f"qgis:\n  command: {self.entry}\n  Environment:\n    {self.env}"
+        return __import__("subprocess").CompletedProcess(argv, 0 if ok else 1, out, err)
 
 
 def test_a_cli_entry_is_only_removed_when_adding_alone_failed(monkeypatch):
@@ -351,3 +359,46 @@ def test_a_failed_replacement_prints_the_entry_it_removed(monkeypatch, capsys):
     monkeypatch.setattr(install.subprocess, "run", cli)
     assert install._cli_register("codex", [], ["uvx", "x"]).returncode == 1
     assert "old-command" in capsys.readouterr().out
+
+
+def test_an_add_that_fails_for_another_reason_keeps_the_existing_entry(monkeypatch):
+    """Bad arguments failed the add, and the remove-then-retry deleted a working entry."""
+    cli = _FakeCli(existing="old")
+    monkeypatch.setattr(install.subprocess, "run", cli)
+
+    def bad_args(argv, **kwargs):
+        if argv[2] == "add":
+            cli.calls.append("add")
+            return __import__("subprocess").CompletedProcess(argv, 1, "", "error: unknown option")
+        return cli(argv, **kwargs)
+
+    monkeypatch.setattr(install.subprocess, "run", bad_args)
+    assert install._cli_register("claude", [], ["uvx", "x"]).returncode == 1
+    assert cli.calls == ["add"] and cli.entry == "old"
+
+
+def test_the_printed_entry_masks_its_environment_values(monkeypatch, capsys):
+    cli = _FakeCli(existing="old-command", add_works=False, env="QGIS_MCP_TOKEN=s3cret")
+    monkeypatch.setattr(install.subprocess, "run", cli)
+    install._cli_register("claude", [], ["uvx", "x"])
+    out = capsys.readouterr().out
+    assert "QGIS_MCP_TOKEN=***" in out and "s3cret" not in out
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="POSIX modes")
+def test_write_json_never_leaves_the_config_readable_by_others(tmp_path, monkeypatch):
+    path = tmp_path / "config.json"
+    stale = tmp_path / "config.json.tmp"
+    stale.write_text("left over")
+    stale.chmod(0o644)
+    modes = []
+    real_fdopen = install.os.fdopen
+
+    def fdopen(fd, *args, **kwargs):
+        modes.append(stat.S_IMODE(os.fstat(fd).st_mode))
+        return real_fdopen(fd, *args, **kwargs)
+
+    monkeypatch.setattr(install.os, "fdopen", fdopen)
+    install._write_json(path, {"env": {"API_KEY": "k"}})
+    assert modes == [0o600]
+    assert json.loads(path.read_text()) == {"env": {"API_KEY": "k"}}
