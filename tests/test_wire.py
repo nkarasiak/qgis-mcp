@@ -403,3 +403,42 @@ def test_zip_strict_rejects_length_mismatch():
     """Mirrors zip(strict=True): silently truncating is the bug it prevents."""
     with pytest.raises(ValueError):
         list(wire.zip_strict([1, 2, 3], "ab"))
+
+
+@pytest.mark.parametrize(
+    "key",
+    [
+        "PostgreSQL/connections/prod/password",
+        "MSSQL/connections/x/Password",
+        "qgis/connections-wms/x/passwd",
+        "qgis/WMS/x/pass",
+        "a/b/pwd/",
+        "a//b//password",
+        "PostgreSQL\\connections\\prod\\password",
+        "qgis/connections-xyz/x/api_key",
+        "x/apiKey",
+        "x/access-token",
+        "x/client_secret",
+        "password",
+        # Over-matches a boolean flag; refusing it costs nothing.
+        "PostgreSQL/connections/prod/savePassword",
+    ],
+)
+def test_secret_setting_keys_are_recognized(key):
+    """get_setting must not return the plain-text passwords QGIS keeps in its settings."""
+    assert wire.secret_setting_key(key)
+
+
+@pytest.mark.parametrize(
+    "key",
+    [
+        "qgis/sketching/sketching_enabled",
+        "locale/userLocale",
+        "PostgreSQL/connections/prod/username",
+        "qgis/passthrough",
+        "",
+        "/",
+    ],
+)
+def test_ordinary_setting_keys_are_not_secret(key):
+    assert not wire.secret_setting_key(key)

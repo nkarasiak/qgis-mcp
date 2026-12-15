@@ -39,7 +39,7 @@ from ..compat import MSG_INFO
 from ..constants import PLUGIN_PACKAGE, plugin_version
 from ..errors import CommandError
 from ..registry import command
-from ..wire import audit_log_path
+from ..wire import audit_log_path, secret_setting_key
 
 
 class _CodeDeadline(BaseException):
@@ -414,6 +414,10 @@ class SystemHandlers:
 
     @command
     def get_setting(self, key, **kwargs):
+        # get_setting is read-only, so restricted mode allows it: it must not
+        # hand out the plain-text passwords QGIS keeps in its settings.
+        if secret_setting_key(key):
+            raise CommandError(f"Refusing to read credential setting: {key}")
         settings = QgsSettings()
         value = settings.value(key)
         return {

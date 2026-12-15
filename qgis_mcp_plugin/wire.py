@@ -288,6 +288,26 @@ def token_required(environ):
     return flag or environ.get("QGIS_MCP_MODE", "").strip().lower() == "restricted"
 
 
+_SECRET_KEY_EXACT = frozenset({"pass", "pwd", "pw"})
+_SECRET_KEY_PARTS = ("password", "passwd", "passphrase", "secret", "token", "apikey", "privatekey")
+
+
+def secret_setting_key(key):
+    """Whether a QgsSettings *key* names a credential that ``get_setting`` must not return.
+
+    QGIS stores saved connection passwords in plain text under keys such as
+    ``PostgreSQL/connections/<name>/password``. Matched on the key's last
+    segment, case-insensitively (Windows registry keys are), split on ``/``
+    and ``\\`` with empty segments dropped as QSettings normalizes them, and
+    with ``_``/``-``/``.`` ignored so ``api_key`` and ``api-key`` match too.
+    """
+    segments = [s for s in str(key).replace("\\", "/").split("/") if s]
+    if not segments:
+        return False
+    last = "".join(c for c in segments[-1].lower() if c not in "_-. ")
+    return last in _SECRET_KEY_EXACT or any(part in last for part in _SECRET_KEY_PARTS)
+
+
 # Errnos meaning "socket buffer full, try again later" rather than a real error.
 _WOULD_BLOCK = frozenset({errno.EAGAIN, errno.EWOULDBLOCK})
 

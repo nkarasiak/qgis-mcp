@@ -2558,7 +2558,10 @@ async def validate_expression(
 @mcp.tool(
     title="Get Setting",
     annotations=ToolAnnotations(readOnlyHint=True),
-    description="Read a QGIS setting by key path (e.g. 'qgis/sketching/sketching_enabled').",
+    description=(
+        "Read a QGIS setting by key path (e.g. 'qgis/sketching/sketching_enabled'). "
+        "Keys naming a credential (password, secret, token, API key) are refused."
+    ),
     structured_output=True,
 )
 async def get_setting(ctx: Context, key: str, instance: str | None = None) -> dict[str, Any]:
