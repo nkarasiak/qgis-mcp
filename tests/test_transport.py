@@ -450,3 +450,15 @@ async def test_response_lost_reaches_the_client_without_the_start_plugin_hint(fa
         await _send("delete_features", {"layer_id": "l", "fids": [1]})
     assert "may have run" in str(info.value)
     assert "HINT" not in str(info.value)
+
+
+def test_an_oversized_request_is_refused_before_sending_and_not_retried(fake_qgis, connected):
+    """The plugin drops a frame over MAX_MESSAGE_SIZE unread; the client resent it 5 times."""
+    from qgis_mcp.client import RequestTooLarge
+
+    qgis = fake_qgis("answer")
+    connected("default")
+    with patch("qgis_mcp.server.time.sleep") as mock_sleep, pytest.raises(RequestTooLarge):
+        _send_sync("add_features", {"features": ["x" * protocol.MAX_MESSAGE_SIZE]})
+    mock_sleep.assert_not_called()
+    assert qgis.ran == []

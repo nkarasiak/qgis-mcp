@@ -493,7 +493,10 @@ class QgisMCPServer(
         """
         buf = self.clients[client_sock]
         buf.extend(data)
-        if len(buf) > MAX_MESSAGE_SIZE:
+        # The limit is on the message; its 4-byte header comes on top, or a
+        # message of exactly MAX_MESSAGE_SIZE passed the header check below
+        # only to be refused here.
+        if len(buf) > MAX_MESSAGE_SIZE + HEADER_STRUCT.size:
             raise ValueError("Buffer exceeded 10 MB limit")
         start = 0
         try:

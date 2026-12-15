@@ -15,6 +15,7 @@ from qgis_mcp.protocol import (
     DEFAULT_HOST,
     DEFAULT_PORT,
     HEADER_STRUCT,
+    MAX_MESSAGE_SIZE,
     RECV_CHUNK_SIZE,
     TIMEOUT_DEFAULT,
     TIMEOUT_LONG,
@@ -40,6 +41,10 @@ class ResponseRejected(ConnectionError):
     like ``CommandTimeout`` it must not be retried: QGIS already ran the command,
     so a retry would run it again.
     """
+
+
+class RequestTooLarge(ValueError):
+    """The request exceeds the plugin's MAX_MESSAGE_SIZE: refused before sending, never retried."""
 
 
 class ResponseLost(ResponseRejected):
@@ -185,8 +190,16 @@ class QgisMCPClient:
         # Set once the full frame is out: from then on QGIS may have run the
         # command, so a failure must not be reported as retryable.
         sent = False
+        # Outside the try: a request that cannot be encoded, or that the plugin
+        # would drop unread, has reached nothing - and is no connection error
+        # for _send_sync to retry (an oversized one was resent five times).
+        data = json.dumps(command).encode("utf-8")
+        if len(data) > MAX_MESSAGE_SIZE:
+            raise RequestTooLarge(
+                f"Request too large: {len(data)} bytes; QGIS accepts at most "
+                f"{MAX_MESSAGE_SIZE}. Send less at once (fewer features, a smaller batch)."
+            )
         try:
-            data = json.dumps(command).encode("utf-8")
             header = HEADER_STRUCT.pack(len(data))
             # Arm the timeout before the sends, not only before the reads: a
             # peer that stops draining its receive buffer (a QGIS busy in a long

@@ -358,3 +358,12 @@ def test_a_server_full_of_authenticated_clients_turns_the_newcomer_away(listenin
     clients[0].sendall(_frame({"type": "ping"}))
     _tick(server)
     assert _read_frame(clients[0])["status"] == "success", "no accepted client was evicted"
+
+
+def test_a_request_of_exactly_the_maximum_size_is_read(server, server_module):
+    """The buffer check counted the 4-byte header against the message limit."""
+    size = server_module.MAX_MESSAGE_SIZE
+    ours = object()
+    server.clients[ours] = bytearray()
+    data = HEADER_STRUCT.pack(size) + b"x" * size
+    assert [len(m) for m in server._read_frames(ours, data)] == [size]
