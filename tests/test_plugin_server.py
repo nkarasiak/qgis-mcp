@@ -367,3 +367,9 @@ def test_a_request_of_exactly_the_maximum_size_is_read(server, server_module):
     server.clients[ours] = bytearray()
     data = HEADER_STRUCT.pack(size) + b"x" * size
     assert [len(m) for m in server._read_frames(ours, data)] == [size]
+
+
+def test_an_unknown_command_type_is_echoed_shortened(server):
+    response = server.execute_command({"type": "x" * 100000})
+    assert response["status"] == "error"
+    assert len(response["message"]) < 200 and "100000 chars" in response["message"]

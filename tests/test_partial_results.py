@@ -123,3 +123,13 @@ def test_project_info_flags_the_ten_layer_cap(server, project, n, truncated):  #
     assert info["layer_count"] == n
     assert len(info["layers"]) == min(n, 10)
     assert info["layers_truncated"] is truncated
+
+
+def test_message_log_redacts_passwords_other_components_logged(log_server):
+    """The log holds every plugin's and provider's messages, connection URIs included."""
+    log_server._message_log.append(
+        {"level": "warning", "tag": "PostGIS", "message": "dbname='g' password='hunter2' host=db"}
+    )
+    messages = [m["message"] for m in log_server.get_message_log(tag="PostGIS")["messages"]]
+    assert messages == ["dbname='g' password=*** host=db"]
+    assert "hunter2" in log_server._message_log[-1]["message"], "the stored entry is untouched"

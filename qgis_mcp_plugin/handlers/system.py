@@ -383,7 +383,9 @@ class SystemHandlers:
         if tag:
             entries = [e for e in entries if e["tag"] == tag]
         total = len(entries)
-        entries = entries[:limit]
+        # The log holds QGIS's and every plugin's messages, not only ours: a
+        # provider's failed-connection message carries the URI, password and all.
+        entries = [{**e, "message": self._redact_uri(e["message"])} for e in entries[:limit]]
         return {
             "messages": entries,
             "count": len(entries),

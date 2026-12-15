@@ -217,6 +217,16 @@ def read_caps(environ):
     return _cap(environ, "QGIS_MCP_MAX_ROWS"), _cap(environ, "QGIS_MCP_MAX_IMAGE_SIDE")
 
 
+def shown(value, limit=64):
+    """*value* as text for an error or log line, cut to *limit* characters.
+
+    For values a peer chose: an unknown command type of 10 MB was echoed back
+    whole and written to the QGIS log.
+    """
+    text = value if isinstance(value, str) else repr(value)
+    return text if len(text) <= limit else f"{text[:limit]}... ({len(text)} chars)"
+
+
 def _within(value, low, high):
     return isinstance(value, int) and not isinstance(value, bool) and low <= value <= high
 
@@ -243,7 +253,7 @@ def read_cap_refusal(cmd_type, params, defaults, caps):
             if not _within(params[name], low, high):
                 return (
                     f"{cmd_type}: {name} must be a whole number from {low} to {high} "
-                    f"({setting} caps it); got {params[name]!r}"
+                    f"({setting} caps it); got {shown(repr(params[name]))}"
                 )
         elif not _within(defaults.get(name), low, high):
             params[name] = high

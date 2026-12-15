@@ -67,6 +67,7 @@ from .wire import (
     frame,
     read_cap_refusal,
     read_caps,
+    shown,
     token_required,
 )
 
@@ -762,8 +763,10 @@ class QgisMCPServer(
             # and only then resolve it. Membership in COMMANDS is what keeps
             # getattr from reaching non-handler attributes like `stop`.
             if not isinstance(cmd_type, str) or cmd_type not in COMMANDS:
-                QgsMessageLog.logMessage(f"Unknown command: {cmd_type}", self.LOG_TAG, MSG_WARNING)
-                return {"status": "error", "message": f"Unknown command type: {cmd_type}"}
+                QgsMessageLog.logMessage(
+                    f"Unknown command: {shown(cmd_type)}", self.LOG_TAG, MSG_WARNING
+                )
+                return {"status": "error", "message": f"Unknown command type: {shown(cmd_type)}"}
             # Before the signature check, so a refused command says nothing about
             # its parameters.
             if self._allowed is not None and cmd_type not in self._allowed:
@@ -927,7 +930,9 @@ class QgisMCPServer(
             if not isinstance(cmd_type, str):
                 # An unhashable type would raise in the set lookup below and
                 # fail the whole batch after earlier entries already ran.
-                results.append({"status": "error", "message": f"Unknown command type: {cmd_type}"})
+                results.append(
+                    {"status": "error", "message": f"Unknown command type: {shown(cmd_type)}"}
+                )
                 self._audit(cmd_type, "error", started)
                 continue
             if cmd_type in BATCH_BLOCKED_COMMANDS:
