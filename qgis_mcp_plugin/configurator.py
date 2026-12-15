@@ -49,7 +49,7 @@ def write_json_atomic(path, data):
     path = Path(path).resolve()
     tmp = path.with_name(path.name + ".tmp")
     try:
-        with open(tmp, "w", encoding="utf-8") as f:
+        with _open_private(tmp) as f:
             json.dump(data, f, indent=2)
             f.write("\n")
         if path.exists():
@@ -62,6 +62,19 @@ def write_json_atomic(path, data):
         with contextlib.suppress(OSError):
             os.remove(tmp)
         raise
+
+
+def _open_private(path):
+    """A fresh file at ``path`` that only the user can read, for text writing.
+
+    Created 0600 rather than with the umask's 0644, so the full config is never
+    readable by others before copymode gives it the original's mode. A leftover
+    from an interrupted write is removed first: reopening it would keep its mode.
+    """
+    with contextlib.suppress(FileNotFoundError):
+        os.remove(path)
+    fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+    return os.fdopen(fd, "w", encoding="utf-8")
 
 
 def read_json_config(path):
