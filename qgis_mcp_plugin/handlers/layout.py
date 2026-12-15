@@ -1,6 +1,7 @@
 """Handlers for print layouts, layout items and atlas export."""
 
 import os
+import re
 from typing import ClassVar
 
 from qgis.core import (
@@ -354,7 +355,11 @@ class LayoutHandlers:
             os.makedirs(output_path, exist_ok=True)
             settings = QgsLayoutExporter.ImageExportSettings()
             settings.dpi = dpi
-            base = os.path.join(output_path, layout_name)
+            # Files are <output_path>/<layout name>_<n>.<ext>. The name is the
+            # user's own ("Map / North" is fine in QGIS), so make it a file
+            # name: a separator in it wrote outside output_path, or failed.
+            stem = re.sub(r'[\\/:*?"<>|\x00-\x1f]', "_", layout_name).strip().lstrip(".")
+            base = os.path.join(output_path, stem or "atlas")
             result, error = QgsLayoutExporter.exportToImage(atlas, base, fmt, settings)
         else:
             raise CommandError(f"Unsupported atlas format: {format}")

@@ -1054,6 +1054,13 @@ class ProcessingHandlers:
         """
         if not name or not isinstance(name, str):
             raise CommandError("Model 'name' is required")
+        # The name becomes <models folder>/<name>.model3: a separator or ".."
+        # would write the file outside the folder the Processing Toolbox reads.
+        if name.strip() in (".", "..") or any(sep in name for sep in ("/", "\\", "\0")):
+            raise CommandError(
+                f"Model name {name!r} cannot contain '/', '\\' or be '.' or '..': "
+                "it is the file name in the models folder"
+            )
         if not isinstance(steps, list) or not steps:
             raise CommandError("'steps' must be a non-empty list")
 
