@@ -226,13 +226,13 @@ def _commands_of_read_only_tools():
         )
         read_only = (
             resource
-            or tools
+            or (tools
             and any(
                 isinstance(k, ast.keyword)
                 and k.arg == "readOnlyHint"
                 and getattr(k.value, "value", None) is True
                 for k in ast.walk(tools[0])
-            )
+            ))
         )
         if not read_only:
             continue
