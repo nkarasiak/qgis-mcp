@@ -1948,7 +1948,8 @@ async def spatial_join(
     title="Render Map",
     annotations=ToolAnnotations(idempotentHint=True),
     description="Render the current map canvas to an image. Returns the image inline so you can see it. "
-    "width and height are in pixels (default 800 x 600). Optionally saves to a file path on disk.",
+    "width and height are in pixels (default 800 x 600, at most 8192 a side). Optionally saves to "
+    "a file path on disk.",
 )
 async def render_map(
     ctx: Context,

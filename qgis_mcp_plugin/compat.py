@@ -122,6 +122,10 @@ AGG_ARRAY = _enum(
 
 # ── Qt IO / widget enums ─────────────────────────────────────────────
 IODEVICE_WRITEONLY = _enum((QIODevice, "OpenModeFlag.WriteOnly"), (QIODevice, "WriteOnly"))
+KEEP_ASPECT_RATIO = _enum((Qt, "AspectRatioMode.KeepAspectRatio"), (Qt, "KeepAspectRatio"))
+SMOOTH_TRANSFORMATION = _enum(
+    (Qt, "TransformationMode.SmoothTransformation"), (Qt, "SmoothTransformation")
+)
 TOOLBUTTON_MENU_POPUP = _enum(
     (QToolButton, "ToolButtonPopupMode.MenuButtonPopup"),
     (QToolButton, "MenuButtonPopup"),

@@ -220,3 +220,17 @@ def test_diagnose_reports_the_caps(plugin, monkeypatch):
     assert caps(_started(plugin, monkeypatch, QGIS_MCP_MAX_IMAGE_SIDE="1600")) == [
         {"max_rows": None, "max_image_side": 1600}
     ]
+
+
+def test_the_image_ceiling_is_always_on_and_a_read_cap_only_lowers_it():
+    assert wire.image_side_limit((None, None)) == wire.HARD_MAX_IMAGE_SIDE
+    assert wire.image_side_limit((None, 1024)) == 1024
+    assert wire.image_side_limit((None, 50000)) == wire.HARD_MAX_IMAGE_SIDE
+
+
+def test_image_size_refusal_names_what_set_the_limit():
+    assert wire.image_size_refusal("x", 8192, 8192, 8192) is None
+    assert "ceiling" in wire.image_size_refusal("x", 8193, 1, 8192)
+    assert "QGIS_MCP_MAX_IMAGE_SIDE" in wire.image_size_refusal(
+        "x", 1, 2000, 1024, "Pass a lower dpi."
+    )

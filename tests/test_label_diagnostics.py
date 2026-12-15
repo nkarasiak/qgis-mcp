@@ -584,3 +584,59 @@ async def test_compound_render_label_diagnostics_dispatches_and_rejects_typos():
         )
         assert res.isError if hasattr(res, "isError") else res.is_error
         assert "bogus" in res.content[0].text
+
+
+# --- Image size ceiling: QGIS allocates the whole image up front ---
+
+
+def test_explicit_size_past_the_ceiling_is_refused_before_rendering(diag_env):
+    with pytest.raises(diag_env.CommandError, match=r"100000 x 600 px.*8192"):
+        diag_env.server.get_label_diagnostics(width=100000, height=600)
+    assert diag_env.state["jobs"] == []
+
+
+def test_a_dpi_that_scales_the_canvas_past_the_ceiling_is_refused(diag_env):
+    diag_env.live_ms.setOutputSize(FakeSize(1916, 952))
+    diag_env.live_ms.setOutputDpi(96.0)
+    # 2400 / 96 = 25x: 47900 x 23800 px.
+    with pytest.raises(diag_env.CommandError, match=r"2400 dpi.*lower dpi"):
+        diag_env.server.get_label_diagnostics(dpi=2400)
+    assert diag_env.state["jobs"] == []
+
+
+def test_the_read_cap_lowers_the_ceiling(diag_env):
+    diag_env.server._read_caps = (None, 1000)
+    with pytest.raises(diag_env.CommandError, match="QGIS_MCP_MAX_IMAGE_SIDE"):
+        diag_env.server.get_label_diagnostics()  # the live canvas is 1916 px wide
+    assert diag_env.server.get_label_diagnostics(width=1000, height=800)["source"] == "canvas"
+
+
+@pytest.mark.parametrize(
+    "size", [{"width": 100000}, {"height": 9000}, {"width": "800"}, {"width": 0}]
+)
+def test_render_map_refuses_bad_or_oversized_sizes_before_rendering(diag_env, size):
+    with pytest.raises(diag_env.CommandError):
+        diag_env.server.render_map_base64(**size)
+    assert diag_env.state["jobs"] == []
+
+
+def test_a_canvas_screenshot_past_the_limit_is_scaled_down_not_refused(
+    diag_env, plugin_handlers, monkeypatch
+):
+    encoded = MagicMock()
+    encoded.data.return_value = b"png"
+    monkeypatch.setattr(plugin_handlers.canvas, "QByteArray", lambda: encoded)
+    monkeypatch.setattr(plugin_handlers.canvas, "QBuffer", MagicMock())
+    diag_env.server._read_caps = (None, 1000)
+    grab = MagicMock()
+    grab.width.return_value, grab.height.return_value = 3832, 1904
+    small = MagicMock()
+    small.width.return_value, small.height.return_value = 1000, 497
+    small.save.return_value = True
+    grab.scaled.return_value = small
+    diag_env.server.iface.mapCanvas.return_value.grab.return_value = grab
+
+    result = diag_env.server.get_canvas_screenshot()
+
+    assert grab.scaled.call_args.args[:2] == (1000, 1000)
+    assert (result["width"], result["height"]) == (1000, 497)

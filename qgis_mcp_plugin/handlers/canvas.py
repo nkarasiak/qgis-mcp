@@ -27,15 +27,18 @@ from qgis.PyQt.QtGui import QColor, QImage
 
 from ..compat import (
     IODEVICE_WRITEONLY,
+    KEEP_ASPECT_RATIO,
     LABELING_COLLECT_UNPLACED,
     LAYOUT_SUCCESS,
     LAYOUT_UNIT_PIXELS,
     MAP_FORCE_VECTOR_OUTPUT,
     SIMPLIFY_ANTIALIAS,
     SIMPLIFY_GEOMETRY,
+    SMOOTH_TRANSFORMATION,
 )
 from ..errors import CommandError
 from ..registry import command
+from ..wire import image_side_limit, image_size_refusal
 
 
 class CanvasHandlers:
@@ -152,9 +155,27 @@ class CanvasHandlers:
             raise CommandError(f"Render timed out after {self._RENDER_TIMEOUT}s")
         return render
 
+    def _image_side_limit(self):
+        return image_side_limit(getattr(self, "_read_caps", (None, None)))
+
+    def _check_image_size(self, what, width, height, hint=""):
+        """Refuse a render whose image would be larger than the side limit allows."""
+        refusal = image_size_refusal(what, width, height, self._image_side_limit(), hint)
+        if refusal:
+            raise CommandError(refusal)
+
+    @staticmethod
+    def _pixel_size(name, value):
+        if isinstance(value, bool) or not isinstance(value, int) or value < 1:
+            raise CommandError(f"{name} must be a whole number of pixels above 0, got {value!r}")
+        return value
+
     @command
     def render_map_base64(self, width=800, height=600, path=None, **kwargs):
         """Render the map and return base64-encoded PNG data."""
+        width = self._pixel_size("width", width)
+        height = self._pixel_size("height", height)
+        self._check_image_size("The render", width, height)
         try:
             ms = self._clone_canvas_settings()
             ms.setOutputSize(QSize(width, height))
@@ -235,6 +256,12 @@ class CanvasHandlers:
             map_item = self._largest_layout_map(layout, px_area_of)
 
         px_size = px_size_of(map_item)
+        self._check_image_size(
+            f"Layout map {map_item.id() or '(unnamed)'!s} at {self._format_dpi(resolved_dpi)} dpi",
+            px_size.width(),
+            px_size.height(),
+            "Pass a lower dpi.",
+        )
         ms = map_item.mapSettings(
             map_item.extent(),
             QSizeF(px_size.width(), px_size.height()),
@@ -260,6 +287,7 @@ class CanvasHandlers:
             w, h = int(width), int(height)
             if w <= 0 or h <= 0:
                 raise CommandError("width and height must be positive integers")
+            self._check_image_size("The diagnostic render", w, h)
             ms.setOutputSize(QSize(w, h))
             resolved_dpi = 96.0 if dpi is None else self._validate_dpi(dpi)
             ms.setOutputDpi(resolved_dpi)
@@ -268,6 +296,14 @@ class CanvasHandlers:
         src_dpi = float(ms.outputDpi()) if ms.outputDpi() and ms.outputDpi() > 0 else 96.0
         if dpi is None:
             resolved_dpi = src_dpi
+            src_size = ms.outputSize()
+            # Screen-sized, so only a read cap can make this too large.
+            self._check_image_size(
+                "The live canvas",
+                src_size.width(),
+                src_size.height(),
+                "Pass a smaller width and height.",
+            )
             ms.setOutputDpi(resolved_dpi)
         else:
             resolved_dpi = self._validate_dpi(dpi)
@@ -278,6 +314,12 @@ class CanvasHandlers:
             src_size = ms.outputSize()
             new_w = max(1, round(src_size.width() * scale_ratio))
             new_h = max(1, round(src_size.height() * scale_ratio))
+            self._check_image_size(
+                f"The canvas at {self._format_dpi(resolved_dpi)} dpi",
+                new_w,
+                new_h,
+                "Pass a lower dpi.",
+            )
             ms.setOutputSize(QSize(new_w, new_h))
             ms.setOutputDpi(resolved_dpi)
         return ms, resolved_dpi
@@ -449,6 +491,12 @@ class CanvasHandlers:
         """Grab the current map canvas as a fast screenshot (no re-render)."""
         canvas = self.iface.mapCanvas()
         pixmap = canvas.grab()
+        # No size to ask for here, so a grab larger than the limit (a HiDPI
+        # screen, a read cap) is scaled down to fit rather than refused, as a
+        # left-out render_map size gets the cap.
+        limit = self._image_side_limit()
+        if pixmap.width() > limit or pixmap.height() > limit:
+            pixmap = pixmap.scaled(limit, limit, KEEP_ASPECT_RATIO, SMOOTH_TRANSFORMATION)
         ba = QByteArray()
         buf = QBuffer(ba)
         buf.open(IODEVICE_WRITEONLY)
@@ -519,8 +567,19 @@ class CanvasHandlers:
         size = canvas3d.size()
         view_w = max(1, size.width())
         view_h = max(1, size.height())
-        page_w = 200.0
-        page_h = page_w * view_h / view_w
+        # The longer side is 200 mm, whatever the aspect ratio: fixing the width
+        # made a tall, narrow view a page metres high (94000 px at 600 dpi).
+        if view_w >= view_h:
+            page_w, page_h = 200.0, 200.0 * view_h / view_w
+        else:
+            page_w, page_h = 200.0 * view_w / view_h, 200.0
+        px_per_mm = dpi / 25.4
+        self._check_image_size(
+            f"The 3D view at {dpi} dpi",
+            round(page_w * px_per_mm),
+            round(page_h * px_per_mm),
+            "Pass a lower dpi.",
+        )
 
         layout = QgsPrintLayout(QgsProject.instance())
         layout.initializeDefaults()

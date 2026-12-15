@@ -169,6 +169,28 @@ ROW_LIMITED_COMMANDS = frozenset(
 )
 # Commands whose `width` and `height` size the image that comes back.
 IMAGE_SIZED_COMMANDS = frozenset({"render_map_base64"})
+# Always on, whatever QGIS_MCP_MAX_IMAGE_SIDE says: the largest side, in pixels,
+# of any image the plugin renders. QGIS allocates the whole image up front
+# (4 bytes a pixel), so 100000 x 100000 asks for 40 GB and takes QGIS down.
+# 8192 x 8192 is 256 MB - and a PNG past the 64 MB response cap is refused anyway.
+HARD_MAX_IMAGE_SIDE = 8192
+
+
+def image_side_limit(caps):
+    """The largest image side a render may produce: the hard ceiling, or a lower read cap."""
+    max_side = caps[1]
+    return HARD_MAX_IMAGE_SIDE if max_side is None else min(max_side, HARD_MAX_IMAGE_SIDE)
+
+
+def image_size_refusal(what, width, height, limit, hint=""):
+    """Why a *width* x *height* image is too large to render, else None."""
+    if width <= limit and height <= limit:
+        return None
+    setting = "the plugin's ceiling" if limit == HARD_MAX_IMAGE_SIDE else "QGIS_MCP_MAX_IMAGE_SIDE"
+    return (
+        f"{what} would be {int(width)} x {int(height)} px; the largest side allowed is "
+        f"{limit} px ({setting}).{f' {hint}' if hint else ''}"
+    )
 
 
 def _cap(environ, name):
