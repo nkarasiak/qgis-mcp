@@ -158,3 +158,53 @@ def make_render_response(result: dict, width: int, height: int, path: str | None
             )
         )
     return content
+
+
+# Commands the plugin runs under its own deadline (default 55s, or params
+# ``timeout`` where accepted). The batch loop has no shared budget, so the socket
+# must wait for all of them in turn.
+DEADLINE_COMMANDS = frozenset(
+    {
+        "execute_processing",
+        "execute_processing_batch",
+        "run_model",
+        "render_map_base64",
+        "zonal_statistics",
+        "spatial_join",
+    }
+)
+PLUGIN_DEADLINE = TIMEOUT_LONG - 5
+
+
+def batch_timeout(commands: list[dict]) -> float:
+    """Socket timeout for a batch: TIMEOUT_LONG for the quick commands, plus each deadline."""
+    total = TIMEOUT_LONG
+    for cmd in commands:
+        if cmd.get("type") not in DEADLINE_COMMANDS:
+            continue
+        params = cmd.get("params")
+        budget = params.get("timeout") if isinstance(params, dict) else None
+        if isinstance(budget, bool) or not isinstance(budget, int | float):
+            budget = PLUGIN_DEADLINE
+        total += max(budget, 0)
+    return total
+
+
+def batch_entry_error(commands: Any) -> str | None:
+    """Why *commands* cannot be sent as a batch, else None.
+
+    Shared by the granular and compound batch tools. Every entry must be a dict
+    with a string ``type``: a list or dict there made the blocked-command test
+    raise TypeError, which mcp>=2.1 masks as "Error executing tool".
+    """
+    if not isinstance(commands, list):
+        return "commands must be a list of {'type': '<command>', 'params': {...}} objects"
+    for i, cmd in enumerate(commands):
+        if not isinstance(cmd, dict) or not isinstance(cmd.get("type"), str):
+            return f"commands[{i}] must be an object with a string 'type', got {cmd!r:.80}"
+        if cmd["type"] in BATCH_BLOCKED_COMMANDS:
+            return (
+                f"Command {cmd['type']!r} is not allowed in batch, "
+                "call it individually so confirmation can be requested"
+            )
+    return None

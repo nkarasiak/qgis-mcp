@@ -334,7 +334,12 @@ async def test_compound_mutating_groups_are_not_hinted_read_only_or_idempotent()
         (
             "batch",
             {"action": "execute", "params": {"commands": ["ping"]}},
-            "commands must be a list of",
+            "commands[0] must be an object with a string 'type'",
+        ),
+        (
+            "batch",
+            {"action": "execute", "params": {"commands": [{"type": ["ping"]}]}},
+            "commands[0] must be an object with a string 'type'",
         ),
     ],
 )
@@ -360,3 +365,20 @@ async def test_compound_numeric_strings_are_coerced_like_granular_mode():
         ctx=None, action="get", params={"layer_id": "l", "limit": "20"}
     )
     assert send.call_args[0][1]["limit"] == 20
+
+
+@pytest.mark.asyncio
+async def test_compound_batch_waits_for_its_deadline_commands_like_granular_mode():
+    """A fixed 60s made two 55s processing runs time out while QGIS kept working."""
+    from qgis_mcp.helpers import batch_timeout
+
+    commands = [
+        {"type": "execute_processing", "params": {"algorithm": "a"}},
+        {"type": "execute_processing", "params": {"algorithm": "b", "timeout": 300}},
+    ]
+    send = AsyncMock(return_value=[])
+    mcp = FastMCP("compound-batch-timeout-test")
+    register_compound_tools(mcp, _send=send, _confirm_destructive=AsyncMock(return_value=True))
+    async with connect(mcp) as client:
+        await client.call_tool("batch", {"action": "execute", "params": {"commands": commands}})
+    assert send.await_args.kwargs["timeout"] == batch_timeout(commands) == 60 + 55 + 300

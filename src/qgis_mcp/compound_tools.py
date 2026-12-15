@@ -26,6 +26,8 @@ from mcp.types import Annotations, ImageContent, ToolAnnotations
 from qgis_mcp.helpers import (
     BATCH_BLOCKED_COMMANDS,
     TIMEOUT_LONG,
+    batch_entry_error,
+    batch_timeout,
     code_failure_message,
     enrich_diagnose,
     feature_limit_error,
@@ -1205,19 +1207,12 @@ def register_compound_tools(mcp: FastMCP, _send, _confirm_destructive):  # noqa:
 
     async def batch_execute(ctx, kwargs):
         commands = kwargs["commands"]
-        if not isinstance(commands, list) or not all(isinstance(c, dict) for c in commands):
-            raise ToolError(
-                "batch action 'execute': commands must be a list of "
-                "{'type': '<command>', 'params': {...}} objects"
-            )
-        for cmd in commands:
-            cmd_type = cmd.get("type", "")
-            if cmd_type in BATCH_BLOCKED_COMMANDS:
-                raise ToolError(
-                    f"Command {cmd_type!r} is not allowed in batch, "
-                    "call it individually so confirmation can be requested"
-                )
-        return await _send("batch", {"commands": commands}, timeout=TIMEOUT_LONG)
+        error = batch_entry_error(commands)
+        if error:
+            raise ToolError(f"batch action 'execute': {error}")
+        # The granular tool's budget: a fixed 60s made a batch of two
+        # processing runs (55s each) time out while QGIS was still working.
+        return await _send("batch", {"commands": commands}, timeout=batch_timeout(commands))
 
     batch_actions: dict[str, _Action] = {"execute": batch_execute}
 

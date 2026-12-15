@@ -56,6 +56,8 @@ from qgis_mcp.helpers import (
     TIMEOUT_DEFAULT,
     TIMEOUT_LONG,
     CommandTimeout,
+    batch_entry_error,
+    batch_timeout,
     code_failure_message,
     enrich_diagnose,
     feature_limit_error,
@@ -2267,36 +2269,6 @@ async def set_project_crs(ctx: Context, crs: str, instance: str | None = None) -
 # --- Batch ---
 
 
-# Commands the plugin runs under its own deadline (default 55s, or params
-# ``timeout`` where accepted). The batch loop has no shared budget, so the socket
-# must wait for all of them in turn.
-_DEADLINE_COMMANDS = frozenset(
-    {
-        "execute_processing",
-        "execute_processing_batch",
-        "run_model",
-        "render_map_base64",
-        "zonal_statistics",
-        "spatial_join",
-    }
-)
-_PLUGIN_DEADLINE = TIMEOUT_LONG - 5
-
-
-def _batch_timeout(commands: list[dict]) -> float:
-    """Socket timeout for a batch: TIMEOUT_LONG for the quick commands, plus each deadline."""
-    total = TIMEOUT_LONG
-    for cmd in commands:
-        if cmd.get("type") not in _DEADLINE_COMMANDS:
-            continue
-        params = cmd.get("params")
-        budget = params.get("timeout") if isinstance(params, dict) else None
-        if isinstance(budget, bool) or not isinstance(budget, int | float):
-            budget = _PLUGIN_DEADLINE
-        total += max(budget, 0)
-    return total
-
-
 @mcp.tool(
     title="Batch Commands",
     description="Execute multiple commands in a single round-trip. Each command is "
@@ -2307,15 +2279,11 @@ def _batch_timeout(commands: list[dict]) -> float:
 async def batch_commands(
     ctx: Context, commands: list[dict], instance: str | None = None
 ) -> list[dict[str, Any]]:
-    for cmd in commands:
-        cmd_type = cmd.get("type", "")
-        if cmd_type in BATCH_BLOCKED_COMMANDS:
-            raise ToolError(
-                f"Command {cmd_type!r} is not allowed in batch, "
-                "call it individually so confirmation can be requested"
-            )
+    error = batch_entry_error(commands)
+    if error:
+        raise ToolError(error)
     return await _send(
-        "batch", {"commands": commands}, timeout=_batch_timeout(commands), instance=instance
+        "batch", {"commands": commands}, timeout=batch_timeout(commands), instance=instance
     )
 
 

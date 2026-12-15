@@ -93,7 +93,7 @@ async def test_batch_socket_timeout_covers_every_plugin_deadline(mock_connection
     await srv.batch_commands(make_ctx(), commands)
     timeout = mock_connection.send_command.call_args.kwargs["timeout"]
     assert timeout >= 300 + 55 + 5
-    assert srv._batch_timeout([{"type": "get_layers"}]) == TIMEOUT_LONG
+    assert srv.batch_timeout([{"type": "get_layers"}]) == TIMEOUT_LONG
 
 
 @pytest.mark.asyncio
@@ -114,3 +114,11 @@ async def test_list_instances_does_not_wait_on_a_busy_instance(connected):
     entry = result["instances"][0]
     assert entry["reachable"] is True
     assert entry["busy"] is True
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("commands", [[{"type": ["ping"]}], [{"type": {"a": 1}}], ["ping"], "ping"])
+async def test_a_malformed_batch_is_a_tool_error_not_a_masked_type_error(mock_connection, commands):
+    with pytest.raises(srv.ToolError, match="must be"):
+        await srv.batch_commands(make_ctx(), commands)
+    mock_connection.send_command.assert_not_called()
