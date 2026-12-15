@@ -174,3 +174,29 @@ def test_plugin_info_finds_the_plugin_folder(system, plugin_handlers, monkeypatc
     assert listed == [
         {"name": "demo", "enabled": True, "version": "1.0", "path": str(tmp_path / "demo")}
     ]
+
+
+@pytest.mark.parametrize("timeout", ["nan", float("nan"), float("inf"), "inf", 0, -1, "abc", True])
+def test_execute_code_refuses_a_timeout_that_would_switch_the_deadline_off(
+    system, plugin_handlers, timeout
+):
+    with pytest.raises(plugin_handlers.system.CommandError, match="timeout must be"):
+        system.execute_code("print('ran')", timeout=timeout)
+
+
+def test_execute_code_deadline_survives_except_builtins_base_exception(system):
+    """`except builtins.BaseException` slipped past the rewrite and froze the loop after it."""
+    code = (
+        "import builtins\n"
+        "try:\n"
+        "    while True:\n"
+        "        pass\n"
+        "except builtins.BaseException:\n"
+        "    pass\n"
+        "while True:\n"
+        "    pass\n"
+    )
+    started = time.monotonic()
+    result = system.execute_code(code, timeout=0.3)
+    assert time.monotonic() - started < 5
+    assert result["timed_out"] is True

@@ -3,6 +3,7 @@
 import ast
 import contextlib
 import io
+import math
 import os
 import sys
 import time
@@ -59,6 +60,13 @@ def _reraise_deadline(exc):
         raise exc
 
 
+def _names_base_exception(node):
+    """``BaseException`` or ``<anything>.BaseException`` (``builtins.BaseException``)."""
+    if isinstance(node, ast.Attribute):
+        return node.attr == "BaseException"
+    return isinstance(node, ast.Name) and node.id == "BaseException"
+
+
 class _ReraiseDeadline(ast.NodeTransformer):
     """Make a script's bare ``except:`` / ``except BaseException`` re-raise the deadline.
 
@@ -71,7 +79,10 @@ class _ReraiseDeadline(ast.NodeTransformer):
         if node is None:
             return True
         names = node.elts if isinstance(node, ast.Tuple) else [node]
-        return any(isinstance(n, ast.Name) and n.id == "BaseException" for n in names)
+        # `builtins.BaseException` too. An alias bound at run time (B =
+        # BaseException) cannot be seen here; the result's timed_out still
+        # reports a script that swallowed the deadline.
+        return any(_names_base_exception(n) for n in names)
 
     def visit_ExceptHandler(self, node):
         self.generic_visit(node)
@@ -255,10 +266,21 @@ class SystemHandlers:
                 info["window_title"] = self.iface.mainWindow().windowTitle()
         return info
 
+    @staticmethod
+    def _code_budget(timeout):
+        """*timeout* as seconds above 0; nan and inf would switch the deadline off."""
+        try:
+            budget = float(timeout)
+        except (TypeError, ValueError):
+            budget = math.nan
+        if isinstance(timeout, bool) or not math.isfinite(budget) or budget <= 0:
+            raise CommandError(f"timeout must be a number of seconds above 0, got {timeout!r}")
+        return budget
+
     @command
     def execute_code(self, code, timeout=None, **kwargs):
         QgsMessageLog.logMessage(f"Executing code ({len(code)} chars)", self.LOG_TAG, MSG_INFO)
-        budget = self._CODE_TIMEOUT if timeout is None else float(timeout)
+        budget = self._CODE_TIMEOUT if timeout is None else self._code_budget(timeout)
         started = time.monotonic()
         stdout_capture = io.StringIO()
         stderr_capture = io.StringIO()

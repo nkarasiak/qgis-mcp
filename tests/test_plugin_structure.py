@@ -224,15 +224,14 @@ def _commands_of_read_only_tools():
             isinstance(d, ast.Call) and getattr(d.func, "attr", None) == "resource"
             for d in node.decorator_list
         )
-        read_only = (
-            resource
-            or (tools
+        read_only = resource or (
+            tools
             and any(
                 isinstance(k, ast.keyword)
                 and k.arg == "readOnlyHint"
                 and getattr(k.value, "value", None) is True
                 for k in ast.walk(tools[0])
-            ))
+            )
         )
         if not read_only:
             continue
