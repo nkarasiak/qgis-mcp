@@ -1006,6 +1006,21 @@ class ProcessingHandlers:
         mo.setDescription("Result")
         last_child.setModelOutputs({"Result": mo})
 
+    @staticmethod
+    def _check_model_name(name):
+        """Refuse a missing name, or one that would leave the models folder.
+
+        The name becomes <models folder>/<name>.model3: a separator or ".."
+        would write the file outside the folder the Processing Toolbox reads.
+        """
+        if not name or not isinstance(name, str):
+            raise CommandError("Model 'name' is required")
+        if name.strip() in (".", "..") or any(sep in name for sep in ("/", "\\", "\0")):
+            raise CommandError(
+                f"Model name {name!r} cannot contain '/', '\\' or be '.' or '..': "
+                "it is the file name in the models folder"
+            )
+
     def _model_target_path(self, name, provider):
         """The models folder plus a free ``<name>.model3`` path inside it.
 
@@ -1052,15 +1067,7 @@ class ProcessingHandlers:
           "=expression"        – QGIS expression
           anything else        – static literal (numbers, bools, strings, lists, ...)
         """
-        if not name or not isinstance(name, str):
-            raise CommandError("Model 'name' is required")
-        # The name becomes <models folder>/<name>.model3: a separator or ".."
-        # would write the file outside the folder the Processing Toolbox reads.
-        if name.strip() in (".", "..") or any(sep in name for sep in ("/", "\\", "\0")):
-            raise CommandError(
-                f"Model name {name!r} cannot contain '/', '\\' or be '.' or '..': "
-                "it is the file name in the models folder"
-            )
+        self._check_model_name(name)
         if not isinstance(steps, list) or not steps:
             raise CommandError("'steps' must be a non-empty list")
 
