@@ -318,6 +318,37 @@ def test_a_client_whose_command_was_accepted_is_kept_past_the_deadline(listening
     assert len(server.clients) == 1
 
 
+def test_time_spent_on_another_clients_command_does_not_count_against_the_deadline(
+    listening, monkeypatch
+):
+    """A client that connected during a long command was dropped with its request unread."""
+    server, connect, clock = listening
+    busy = connect()
+    _tick(server)
+    busy.sendall(_frame({"type": "ping"}))
+    _tick(server)
+    _read_frame(busy)
+
+    original = server.execute_command
+
+    def slow(command):
+        if command.get("type") == "slow":
+            clock[0] += server.AUTH_DEADLINE * 6
+            return {"status": "success", "result": None}
+        return original(command)
+
+    monkeypatch.setattr(server, "execute_command", slow)
+    late = connect()
+    _tick(server)
+    busy.sendall(_frame({"type": "slow"}))
+    _tick(server, 1)
+    _read_frame(busy)
+
+    late.sendall(_frame({"type": "ping"}))
+    _tick(server)
+    assert _read_frame(late)["status"] == "success"
+
+
 def test_a_full_server_evicts_the_oldest_unauthenticated_client_for_a_newcomer(
     listening, monkeypatch
 ):
