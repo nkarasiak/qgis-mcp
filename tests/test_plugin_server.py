@@ -255,3 +255,106 @@ def test_required_token_refuses_to_start_without_one(server, monkeypatch):
     monkeypatch.delenv("QGIS_MCP_TOKEN", raising=False)
     assert server.start() is False
     assert "QGIS_MCP_TOKEN" in server.start_error
+
+
+# --- Client slots: silent or token-less peers must not lock real clients out ---
+
+
+@pytest.fixture
+def listening(server, monkeypatch):
+    """The server bound to a loopback port, with a clock the test moves."""
+    listener = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+    listener.bind(("127.0.0.1", 0))
+    listener.listen(32)
+    listener.setblocking(False)
+    server.socket = listener
+    clock = [1000.0]
+    monkeypatch.setattr(server_module_time(server), "monotonic", lambda: clock[0])
+    peers = []
+
+    def connect():
+        sock = socket.create_connection(listener.getsockname(), timeout=1)
+        peers.append(sock)
+        return sock
+
+    yield server, connect, clock
+    for sock in peers:
+        sock.close()
+    for sock in list(server.clients):
+        sock.close()
+    listener.close()
+
+
+def server_module_time(server):
+    import sys
+
+    return sys.modules[type(server).__module__].time
+
+
+def _tick(server, times=3):
+    for _ in range(times):
+        server.process_server()
+
+
+def test_a_silent_connection_is_dropped_after_the_auth_deadline(listening):
+    server, connect, clock = listening
+    connect()
+    _tick(server)
+    assert len(server.clients) == 1
+    clock[0] += server.AUTH_DEADLINE + 1
+    _tick(server)
+    assert server.clients == {}
+
+
+def test_a_client_whose_command_was_accepted_is_kept_past_the_deadline(listening):
+    server, connect, clock = listening
+    client = connect()
+    _tick(server)
+    client.sendall(_frame({"type": "ping"}))
+    _tick(server)
+    assert _read_frame(client)["status"] == "success"
+    clock[0] += 3600
+    _tick(server)
+    assert len(server.clients) == 1
+
+
+def test_a_full_server_evicts_the_oldest_unauthenticated_client_for_a_newcomer(
+    listening, monkeypatch
+):
+    """With a token set, peers without it filled every slot and kept the real MCP server out."""
+    monkeypatch.setenv("QGIS_MCP_TOKEN", "s3cret")
+    server, connect, clock = listening
+    squatters = []
+    for _ in range(server.MAX_CLIENTS):
+        squatters.append(connect())
+        _tick(server, 1)
+        clock[0] += 0.1
+    assert len(server.clients) == server.MAX_CLIENTS
+
+    real = connect()
+    _tick(server)
+    real.sendall(_frame({"type": "ping", "token": "s3cret"}))
+    _tick(server)
+
+    assert _read_frame(real)["status"] == "success"
+    assert len(server.clients) == server.MAX_CLIENTS
+    assert squatters[0].recv(1) == b"", "the oldest squatter made room"
+
+
+def test_a_server_full_of_authenticated_clients_turns_the_newcomer_away(listening):
+    server, connect, _clock = listening
+    clients = []
+    for _ in range(server.MAX_CLIENTS):
+        client = connect()
+        _tick(server, 1)
+        client.sendall(_frame({"type": "ping"}))
+        _tick(server, 1)
+        _read_frame(client)
+        clients.append(client)
+
+    late = connect()
+    _tick(server)
+    assert late.recv(1) == b""
+    clients[0].sendall(_frame({"type": "ping"}))
+    _tick(server)
+    assert _read_frame(clients[0])["status"] == "success", "no accepted client was evicted"

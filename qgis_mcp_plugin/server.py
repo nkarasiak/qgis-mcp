@@ -116,6 +116,12 @@ class QgisMCPServer(
 
     MAX_CLIENTS: ClassVar[int] = 10
 
+    # Seconds a new connection has to get a command past the auth gate before
+    # it is dropped. The MCP server sends its first command right after
+    # connecting, so only a peer holding a slot it cannot use waits this long.
+    # Without it, ten silent connections locked every client out, token or not.
+    AUTH_DEADLINE: ClassVar[float] = 10.0
+
     # A client that keeps announcing new version strings must not grow this set
     # without bound, nor produce a warning per string.
     MAX_TRACKED_VERSIONS: ClassVar[int] = 10
@@ -161,6 +167,11 @@ class QgisMCPServer(
         self.outbound: dict[socket.socket, OutboundBuffer] = {}
         # Consecutive auth failures per client, reset by any accepted command.
         self._auth_failures: dict[socket.socket, int] = {}
+        # When each client connected, and which have had a command accepted:
+        # the others are dropped past AUTH_DEADLINE, and evicted first when
+        # every slot is taken.
+        self._connected_at: dict[socket.socket, float] = {}
+        self._authenticated: set[socket.socket] = set()
         self.timer = None
         self._message_log = deque(maxlen=1000)
         self.start_error = None  # why start() failed, for the UI to report
@@ -390,6 +401,8 @@ class QgisMCPServer(
         self.clients.clear()
         self.outbound.clear()
         self._auth_failures.clear()
+        self._connected_at.clear()
+        self._authenticated.clear()
         self._notify_clients_changed()
         if self._checkpoint_dir:
             shutil.rmtree(self._checkpoint_dir, ignore_errors=True)
@@ -406,6 +419,8 @@ class QgisMCPServer(
         self.clients.pop(client_sock, None)
         self.outbound.pop(client_sock, None)
         self._auth_failures.pop(client_sock, None)
+        self._connected_at.pop(client_sock, None)
+        self._authenticated.discard(client_sock)
         QgsMessageLog.logMessage(f"{message} ({len(self.clients)} active)", self.LOG_TAG, level)
         self._notify_clients_changed()
 
@@ -528,8 +543,54 @@ class QgisMCPServer(
             # Only a command that reached the token check passed it; a non-object
             # frame is refused before auth and must not wipe the count.
             self._auth_failures.pop(client_sock, None)
+            self._authenticated.add(client_sock)
         self._send_response(client_sock, response)
         return True
+
+    def _admit(self, client_sock, address):
+        """Take a new connection, making room when every slot is taken.
+
+        Accepted even when full, rather than left in the listen backlog: room
+        is made by evicting the oldest connection that never got a command
+        accepted, so peers without the token cannot hold every slot. With all
+        slots held by accepted clients, the newcomer is the one turned away.
+        """
+        if len(self.clients) >= self.MAX_CLIENTS:
+            idle = [c for c in self.clients if c not in self._authenticated]
+            if not idle:
+                with contextlib.suppress(Exception):
+                    client_sock.close()
+                QgsMessageLog.logMessage(
+                    f"Refused {address}: all {self.MAX_CLIENTS} client slots are in use",
+                    self.LOG_TAG,
+                    MSG_WARNING,
+                )
+                return
+            oldest = min(idle, key=lambda c: self._connected_at.get(c, 0.0))
+            self._disconnect_client(oldest, "Evicted an unauthenticated client to make room")
+        client_sock.setblocking(False)
+        self.clients[client_sock] = bytearray()
+        self._connected_at[client_sock] = time.monotonic()
+        QgsMessageLog.logMessage(
+            f"Connected to client: {address} ({len(self.clients)} active)",
+            self.LOG_TAG,
+            MSG_INFO,
+        )
+        self._notify_clients_changed()
+
+    def _drop_unauthenticated(self):
+        """Disconnect clients that have had no command accepted within AUTH_DEADLINE."""
+        now = time.monotonic()
+        for client_sock in list(self.clients):
+            if client_sock in self._authenticated:
+                continue
+            # A socket added without _admit counts from when it is first seen.
+            if self._connected_at.setdefault(client_sock, now) < now - self.AUTH_DEADLINE:
+                self._disconnect_client(
+                    client_sock,
+                    f"No accepted command within {self.AUTH_DEADLINE:g}s",
+                    MSG_WARNING,
+                )
 
     def process_server(self):
         """Process server operations (called by timer)"""
@@ -547,19 +608,12 @@ class QgisMCPServer(
             # rest of its frame before we take on more work.
             self._flush_outbound()
 
-            # Accept new connections (loop until no pending or at capacity)
+            # Accept new connections, a bounded number per tick so a connect
+            # flood cannot keep this loop from serving anyone.
             if self.socket:
-                while len(self.clients) < self.MAX_CLIENTS:
+                for _ in range(self.MAX_CLIENTS):
                     try:
                         client_sock, address = self.socket.accept()
-                        client_sock.setblocking(False)
-                        self.clients[client_sock] = bytearray()
-                        QgsMessageLog.logMessage(
-                            f"Connected to client: {address} ({len(self.clients)} active)",
-                            self.LOG_TAG,
-                            MSG_INFO,
-                        )
-                        self._notify_clients_changed()
                     except BlockingIOError:
                         break
                     except Exception as e:
@@ -567,6 +621,9 @@ class QgisMCPServer(
                             f"Error accepting connection: {e!s}", self.LOG_TAG, MSG_WARNING
                         )
                         break
+                    self._admit(client_sock, address)
+
+            self._drop_unauthenticated()
 
             # Process each connected client
             for client_sock in list(self.clients):
