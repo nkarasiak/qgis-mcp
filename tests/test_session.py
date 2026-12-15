@@ -525,3 +525,17 @@ def test_only_a_layer_a_running_job_uses_is_kept_from_removal(
     assert server.remove_layer("rivers_2") == {"ok": True}
     project.removeMapLayer.assert_called_once_with("rivers_2")
     server.stop()
+
+
+@pytest.mark.parametrize(
+    "code", ["a = 1\nb = '\x00'\n", "a = 1\r\nb = 2\n", "a = 1\nb = '\ud800'\n"]
+)
+def test_exported_script_survives_text_a_raw_block_cannot_hold(server, tmp_path, code):
+    """A NUL made the replay script fail to compile; a lone surrogate made the write raise."""
+    server._record("execute_code", {"code": code}, [])
+    path = tmp_path / "replay.py"
+    server.export_session(path=str(path))
+    source = path.read_text(encoding="utf-8")
+    tree = ast.parse(source)
+    literals = [n.value for n in ast.walk(tree) if isinstance(n, ast.Constant)]
+    assert code in literals, "the value replays exactly"

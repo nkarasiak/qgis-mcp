@@ -447,3 +447,9 @@ def test_scalebar_takes_the_requested_size(server, project, plugin_handlers, mon
     server.add_layout_scalebar("L", width=80, height=20)
 
     bar_cls.return_value.attemptResize.assert_called_once_with((80, 20))
+
+
+def test_a_missing_qml_file_is_a_command_error(server, vector, plugin_handlers, tmp_path):
+    """OSError escaped as an internal error with a CRITICAL traceback in the QGIS log."""
+    with pytest.raises(plugin_handlers.layers.CommandError, match="Cannot read QML file"):
+        server.apply_style_qml("lid", path=str(tmp_path / "missing.qml"))

@@ -697,8 +697,11 @@ class LayerHandlers:
 
         if path is not None:
             # Bytes, so the parser honours the file's own encoding declaration.
-            with open(path, "rb") as f:
-                text = f.read()
+            try:
+                with open(path, "rb") as f:
+                    text = f.read()
+            except OSError as e:
+                raise CommandError(f"Cannot read QML file {path}: {e.strerror or e}") from e
         else:
             text = qml
         # Qt's parser, the one loadNamedStyle itself reads the QML with: no

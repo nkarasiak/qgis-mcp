@@ -67,9 +67,24 @@ def mcp(command, _creates=(), **params):
 '''
 
 
+def _fits_raw_block(value):
+    """Whether *value* reads back exactly from an r'''...''' block."""
+    if not isinstance(value, str) or "\n" not in value or "'''" in value:
+        return False
+    if value[-1] in "\\'":
+        return False
+    return all(c in "\n\t" or c.isprintable() for c in value)
+
+
 def _literal(value):
-    """*value* as Python source; multi-line text as a raw block, as it was written."""
-    if isinstance(value, str) and "\n" in value and "'''" not in value and value[-1] not in "\\'":
+    """*value* as Python source; multi-line text as a raw block, as it was written.
+
+    Only printable text goes in the raw block: a NUL there makes the whole
+    script fail to compile, a carriage return is rewritten by the file's
+    newline handling, and a lone surrogate cannot be written as UTF-8 at all.
+    repr() escapes each of them.
+    """
+    if _fits_raw_block(value):
         return f"r'''{value}'''"
     return repr(value)
 
