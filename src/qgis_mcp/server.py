@@ -3646,6 +3646,7 @@ currently reachable - a name that is not configured is rejected with the valid n
 instances (default: unset = a single instance named "default" from QGIS_MCP_HOST/PORT)
 - QGIS_MCP_TOKEN - optional shared secret; when set, must match the plugin's value (default: unset = no auth)
 - QGIS_MCP_TRANSPORT - "stdio" (default) or "streamable-http"
+- QGIS_MCP_HTTP_TOKEN - bearer token the streamable-http endpoint requires ("Authorization: Bearer <token>"); mandatory there when QGIS_MCP_TOKEN is set (default: unset = no auth)
 - QGIS_MCP_MODE - "restricted" allows only read-only tools; QGIS_MCP_ALLOW / QGIS_MCP_DENY (comma-separated command names) adjust it. Set it in QGIS too (default: unset = everything)
 - QGIS_MCP_TOOL_MODE - "granular" (default, 126 tools) or "compound" (27 grouped tools)
 - QGIS_MCP_LOG_FILE - log file path (default: ~/.local/share/qgis-mcp/server.log)
@@ -3746,10 +3747,88 @@ def style_map_prompt(layer_id: str, field: str) -> list[UserMessage]:
 # ===========================================================================
 
 
+def http_token(environ) -> str | None:
+    """The bearer token the streamable-http endpoint requires, or None for none.
+
+    The endpoint forwards every request to QGIS with QGIS_MCP_TOKEN attached, so
+    with a socket token set an open endpoint would hand any local process (or
+    other user on the machine) the access that token was set to withhold. Then,
+    and whenever a token is required (QGIS_MCP_REQUIRE_TOKEN, restricted mode),
+    QGIS_MCP_HTTP_TOKEN must be set too, or the server refuses to start.
+    """
+    token = environ.get("QGIS_MCP_HTTP_TOKEN", "").strip()
+    if token:
+        return token
+    if environ.get("QGIS_MCP_TOKEN", "").strip() or token_required(environ):
+        raise SystemExit(
+            "QGIS_MCP_TRANSPORT=streamable-http with QGIS_MCP_TOKEN set (or a token required) "
+            "needs QGIS_MCP_HTTP_TOKEN as well: without it, anything that can reach the HTTP "
+            "port would use QGIS with the socket token. Set QGIS_MCP_HTTP_TOKEN and send it "
+            "as 'Authorization: Bearer <token>'."
+        )
+    return None
+
+
+class BearerTokenMiddleware:
+    """ASGI middleware: refuse every HTTP request without ``Authorization: Bearer <token>``.
+
+    Lifespan and other non-HTTP scopes pass through, so the session manager the
+    MCP app starts in its lifespan still runs. The compare is constant-time.
+    """
+
+    def __init__(self, app, token: str):
+        self.app = app
+        self._expected = f"Bearer {token}".encode()
+
+    async def __call__(self, scope, receive, send):
+        if scope["type"] != "http":
+            await self.app(scope, receive, send)
+            return
+        given = dict(scope.get("headers") or []).get(b"authorization", b"")
+        if secrets.compare_digest(given, self._expected):
+            await self.app(scope, receive, send)
+            return
+        body = b'{"error": "unauthorized"}'
+        await send(
+            {
+                "type": "http.response.start",
+                "status": 401,
+                "headers": [
+                    (b"content-type", b"application/json"),
+                    (b"content-length", str(len(body)).encode()),
+                    (b"www-authenticate", b"Bearer"),
+                ],
+            }
+        )
+        await send({"type": "http.response.body", "body": body})
+
+
+def _run_http_with_token(token: str) -> None:  # pragma: no cover - binds a port
+    """What ``mcp.run(transport="streamable-http")`` does, behind the bearer check.
+
+    mcp 1.x keeps host/port in ``mcp.settings``; 2.x takes them as run()
+    arguments, defaulting to the same 127.0.0.1:8000 used here.
+    """
+    import uvicorn
+
+    settings = mcp.settings
+    config = uvicorn.Config(
+        BearerTokenMiddleware(mcp.streamable_http_app(), token),
+        host=getattr(settings, "host", "127.0.0.1"),
+        port=getattr(settings, "port", 8000),
+        log_level=settings.log_level.lower(),
+    )
+    uvicorn.Server(config).run()
+
+
 def main():
     transport = os.environ.get("QGIS_MCP_TRANSPORT", "stdio")
     if transport == "streamable-http":
-        mcp.run(transport="streamable-http")
+        token = http_token(os.environ)
+        if token:
+            _run_http_with_token(token)
+        else:
+            mcp.run(transport="streamable-http")
     else:
         mcp.run()
 
