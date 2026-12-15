@@ -4,6 +4,7 @@ Knows where each supported MCP client keeps its config file and what a qgis-mcp
 server entry has to look like in it.
 """
 
+import contextlib
 import json
 import os
 import shutil
@@ -39,13 +40,34 @@ def write_json_atomic(path, data):
 
     These are the user's own MCP client configs. A write that dies partway (full
     disk, QGIS killed) would otherwise leave one truncated and unparseable, and
-    the client would start with no servers at all.
+    the client would start with no servers at all. Like install.py's writer:
+    a symlinked config (dotfile managers) is written through, not replaced by
+    a plain file; a 0600 config, which can hold API keys in "env", stays 0600;
+    and the first write keeps the original aside as ``<name>.qgis-mcp.bak``,
+    never overwritten, so the untouched copy survives any number of Applies.
     """
-    tmp = f"{path}.tmp"
-    with open(tmp, "w", encoding="utf-8") as f:
-        json.dump(data, f, indent=2)
-        f.write("\n")
-    os.replace(tmp, path)
+    path = Path(path).resolve()
+    tmp = path.with_name(path.name + ".tmp")
+    try:
+        with open(tmp, "w", encoding="utf-8") as f:
+            json.dump(data, f, indent=2)
+            f.write("\n")
+        if path.exists():
+            shutil.copymode(path, tmp)
+            backup = path.with_name(path.name + ".qgis-mcp.bak")
+            if not backup.exists():
+                shutil.copy2(path, backup)
+        os.replace(tmp, path)
+    except BaseException:
+        with contextlib.suppress(OSError):
+            os.remove(tmp)
+        raise
+
+
+def read_json_config(path):
+    """A client config as a dict; ``utf-8-sig`` so a BOM a Windows editor left is fine."""
+    with open(path, encoding="utf-8-sig") as f:
+        return json.load(f)
 
 
 def _is_dev_checkout(repo_dir):
@@ -644,8 +666,7 @@ class MCPConfiguratorDialog(QDialog):
 
         if path.exists():
             try:
-                with open(path, encoding="utf-8") as f:
-                    data = json.load(f)
+                data = read_json_config(path)
                 if key in data and "qgis" in data[key]:
                     self.status_label.setText(f"Status: Configured in {path.name}")
                     self.status_label.setStyleSheet("color: green;")
@@ -676,11 +697,7 @@ class MCPConfiguratorDialog(QDialog):
 
         try:
             path.parent.mkdir(parents=True, exist_ok=True)
-            if path.exists():
-                with open(path, encoding="utf-8") as f:
-                    data = json.load(f)
-            else:
-                data = {}
+            data = read_json_config(path) if path.exists() else {}
 
             data.setdefault(key, {})
             data[key]["qgis"] = entry
