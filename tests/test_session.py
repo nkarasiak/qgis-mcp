@@ -209,7 +209,7 @@ def test_a_checkpoint_copies_the_features_a_filter_hides(server, plugin_handlers
     layer.providerType.return_value = "memory"
     filters = ['"a" < 2']
     layer.subsetString.side_effect = lambda: filters[-1]
-    layer.setSubsetString.side_effect = filters.append
+    layer.setSubsetString.side_effect = lambda subset: filters.append(subset) or True
     seen = []
     layer.materialize.side_effect = lambda request: seen.append(filters[-1])
     _project_at(plugin_handlers, monkeypatch, "", {"m": layer})
@@ -406,3 +406,60 @@ def test_restore_reports_layers_whose_source_went_missing(server, plugin_handler
 
     assert response["unavailable_layers"] == ["roads"]
     server.stop()
+
+
+def test_a_checkpoint_refuses_a_filter_qgis_will_not_lift(server, plugin_handlers, monkeypatch):
+    """Under an edit session setSubsetString returns False: copying only what the
+    filter shows would lose every hidden feature on restore (truncate, refill)."""
+    layer = MagicMock()
+    layer.type.return_value = plugin_handlers.session.LAYER_VECTOR
+    layer.providerType.return_value = "memory"
+    layer.name.return_value = "pts"
+    layer.subsetString.return_value = '"a" < 2'
+    layer.setSubsetString.return_value = False
+    project = _project_at(plugin_handlers, monkeypatch, "", {"m": layer})
+
+    with pytest.raises(plugin_handlers.session.CommandError, match=r"'pts'.*being edited"):
+        server.create_checkpoint()
+
+    layer.materialize.assert_not_called()
+    project.write.assert_not_called()
+    assert server.list_checkpoints()["count"] == 0
+    server.stop()
+
+
+def _record_credentials(plugin_handlers):
+    """A callable that notes which QgsCredentials instance was current when called."""
+    base = plugin_handlers.base
+    seen = []
+
+    def call(*_args, **_kwargs):
+        seen.append(base.QgsCredentials.instance())
+        return True
+
+    return base, seen, call
+
+
+def test_project_reads_never_open_the_credentials_dialog(plugin_handlers, monkeypatch):
+    """#37 via load_project / restore_checkpoint: a PG layer with a stale password."""
+    base, seen, read = _record_credentials(plugin_handlers)
+    project = MagicMock()
+    project.read.side_effect = read
+    project.mapLayers.return_value = {}
+    monkeypatch.setattr(base.QgsProject, "instance", lambda: project)
+
+    assert base.HandlerBase._read_project("/p.qgz") == (True, [])
+    assert len(seen) == 1 and isinstance(seen[0], base._QuietCredentials)
+    assert base.QgsCredentials.instance() == "gui-dialog", "the GUI handler is put back"
+
+
+def test_layer_loads_never_open_the_credentials_dialog(server, plugin_handlers, monkeypatch):
+    """#37 via add_vector_layer(provider="postgres"): the prompt opens in the constructor."""
+    base, seen, construct = _record_credentials(plugin_handlers)
+    layer = MagicMock()
+    layer_class = MagicMock(side_effect=lambda *a: construct() and layer)
+    monkeypatch.setattr(plugin_handlers.layers.QgsProject, "instance", MagicMock())
+
+    assert server._add_layer("dbname='x' table=t", "t", "postgres", layer_class, "Vector") is layer
+    assert len(seen) == 1 and isinstance(seen[0], base._QuietCredentials)
+    assert base.QgsCredentials.instance() == "gui-dialog"

@@ -4,8 +4,11 @@ Mixed into ``QgisMCPServer`` last, so the domain mixins can rely on these
 without importing each other.
 """
 
+import contextlib
+
 from qgis.core import (
     QgsCoordinateReferenceSystem,
+    QgsCredentials,
     QgsExpression,
     QgsExpressionContext,
     QgsExpressionContextUtils,
@@ -18,8 +21,38 @@ from ..compat import LAYER_RASTER, LAYER_VECTOR
 from ..errors import CommandError, LayerNotFound, WrongLayerType
 
 
+class _QuietCredentials(QgsCredentials):
+    """Refuse every credential request instead of opening the Enter Credentials dialog."""
+
+    def request(self, realm, username, password, message=""):
+        return False, username, password
+
+    def requestMasterPassword(self, password, stored=False):
+        return False, password
+
+
 class HandlerBase:
     """Layer lookup and value conversion used by every other mixin."""
+
+    @staticmethod
+    @contextlib.contextmanager
+    def _quiet_credentials():
+        """Answer credential requests with "no" for the duration of the block.
+
+        QgsPostgresConn asks QgsCredentials for a username and password whenever
+        libpq refuses a connection (a stale saved password, a server that is
+        down). In the GUI that is a modal dialog, which stalls the event loop
+        this server runs on until someone clicks Cancel (#37), so every call that
+        may open a database connection goes in here: saved-connection
+        operations, layer loads, project reads.
+        """
+        previous = QgsCredentials.instance()
+        quiet = _QuietCredentials()
+        quiet.setInstance(quiet)
+        try:
+            yield
+        finally:
+            quiet.setInstance(previous)
 
     # Without a QGIS window there is no iface (QgisMCPServer's default, PyQGIS
     # offscreen). A command that has already changed the project must not then
@@ -45,14 +78,19 @@ class HandlerBase:
         dismissed as soon as it opens, which keeps those layers in the project
         as unavailable (its "Keep Unavailable Layers"), and returns their names
         so the caller can report them.
+
+        A database layer whose saved password went stale would otherwise open
+        the modal Enter Credentials dialog first (#37); refused, it loads as
+        unavailable and is reported with the rest.
         """
         timer = QTimer()
         timer.timeout.connect(cls._dismiss_unavailable_layers_dialog)
         timer.start(50)  # fires in the dialog's own event loop
         try:
             project = QgsProject.instance()
-            if not project.read(path):
-                return False, []
+            with cls._quiet_credentials():
+                if not project.read(path):
+                    return False, []
         finally:
             timer.stop()
         return True, [lyr.name() for lyr in project.mapLayers().values() if not lyr.isValid()]

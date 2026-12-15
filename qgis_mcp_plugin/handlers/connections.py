@@ -12,7 +12,6 @@ from typing import ClassVar
 from qgis.core import (
     QgsAbstractDatabaseProviderConnection,
     QgsApplication,
-    QgsCredentials,
     QgsDataSourceUri,
     QgsProject,
     QgsProviderConnectionException,
@@ -39,34 +38,6 @@ from ..compat import (
 )
 from ..errors import CommandError
 from ..registry import command
-
-
-class _QuietCredentials(QgsCredentials):
-    """Refuse every credential request instead of opening the Enter Credentials dialog."""
-
-    def request(self, realm, username, password, message=""):
-        return False, username, password
-
-    def requestMasterPassword(self, password, stored=False):
-        return False, password
-
-
-@contextlib.contextmanager
-def _quiet_credentials():
-    """Answer credential requests with "no" for the duration of the block.
-
-    QgsPostgresConn asks QgsCredentials for a username and password whenever libpq
-    refuses a connection (a stale saved password, a server that is down). In the GUI
-    that is a modal dialog, which stalls the event loop this server runs on until
-    someone clicks Cancel (#37), so every call that opens a connection goes in here.
-    """
-    previous = QgsCredentials.instance()
-    quiet = _QuietCredentials()
-    quiet.setInstance(quiet)
-    try:
-        yield
-    finally:
-        quiet.setInstance(previous)
 
 
 class ConnectionHandlers:
@@ -176,11 +147,11 @@ class ConnectionHandlers:
         )
         return f"service {given['service']!r}"
 
-    @staticmethod
-    def _probe_connection(metadata, uri, target):
+    @classmethod
+    def _probe_connection(cls, metadata, uri, target):
         """Open the connection *uri* and run one statement over it, or raise."""
         try:
-            with _quiet_credentials():
+            with cls._quiet_credentials():
                 connection = metadata.createConnection(uri.uri(False), {})
                 connection.executeSql("SELECT 1")
         except Exception as exc:
@@ -282,7 +253,7 @@ class ConnectionHandlers:
         conn = self._connection(provider, connection)
         schemas = []
         if conn.capabilities() & CONN_CAP_SCHEMAS:
-            with contextlib.suppress(Exception), _quiet_credentials():
+            with contextlib.suppress(Exception), self._quiet_credentials():
                 schemas = list(conn.schemas())
         if schema is None and schemas:
             return {
@@ -293,7 +264,7 @@ class ConnectionHandlers:
             }
 
         try:
-            with _quiet_credentials():
+            with self._quiet_credentials():
                 found = conn.tables(schema or "")
         except QgsProviderConnectionException as e:
             raise CommandError(f"Listing tables failed: {e}") from e
@@ -338,7 +309,7 @@ class ConnectionHandlers:
     ):
         """Load a connection table (or a SQL query against it) as a project layer."""
         conn = self._connection(provider, connection)
-        with _quiet_credentials():
+        with self._quiet_credentials():
             if sql:
                 if not conn.capabilities() & CONN_CAP_SQL_LAYERS:
                     raise CommandError(
@@ -394,7 +365,7 @@ class ConnectionHandlers:
         provider_key = conn.providerKey()
 
         exists = False
-        with contextlib.suppress(Exception), _quiet_credentials():
+        with contextlib.suppress(Exception), self._quiet_credentials():
             exists = conn.tableExists(schema or "", table)
         if exists and not overwrite:
             raise CommandError(
@@ -417,7 +388,7 @@ class ConnectionHandlers:
             uri = ds_uri.uri(False)
             options = {"overwrite": bool(overwrite)}
 
-        with _quiet_credentials():
+        with self._quiet_credentials():
             result, error = QgsVectorLayerExporter.exportLayer(
                 layer, uri, provider_key, layer.crs(), False, options
             )
@@ -443,7 +414,7 @@ class ConnectionHandlers:
         limit = int(limit)
         rows = []
         truncated = False
-        with _quiet_credentials():
+        with self._quiet_credentials():
             try:
                 result = conn.execSql(sql)
             except QgsProviderConnectionException as e:

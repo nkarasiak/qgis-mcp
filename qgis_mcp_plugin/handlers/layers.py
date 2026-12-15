@@ -60,7 +60,10 @@ class LayerHandlers:
 
     def _add_layer(self, path, name, provider, layer_class, kind):
         """Load *path* with *layer_class*, add it to the project and log it."""
-        layer = layer_class(path, name or os.path.basename(path), provider)
+        # A postgres (or other database) source with a stale password would
+        # open the modal credentials dialog inside the constructor (#37).
+        with self._quiet_credentials():
+            layer = layer_class(path, name or os.path.basename(path), provider)
         if not layer.isValid():
             raise CommandError(f"Layer is not valid: {path}{self._load_error(layer)}")
 

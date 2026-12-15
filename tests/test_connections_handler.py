@@ -16,6 +16,12 @@ def handlers(plugin_handlers):
 
 
 @pytest.fixture(scope="module")
+def base(plugin_handlers):
+    """handlers/base.py, home of the shared credentials guard."""
+    return plugin_handlers.base
+
+
+@pytest.fixture(scope="module")
 def server_class(handlers, plugin_handlers):
     """The connections mixin combined with HandlerBase, for these tests only.
 
@@ -139,26 +145,26 @@ def test_duplicate_name_and_connect_failure(qgis):
     qgis.metadata.saveConnection.assert_not_called()
 
 
-def test_connection_test_never_opens_the_credentials_dialog(handlers, qgis):
+def test_connection_test_never_opens_the_credentials_dialog(base, qgis):
     """QgsPostgresConn prompts on any libpq refusal; the quiet instance must be in place during the test."""
     seen = []
 
     def create_connection(*_):
-        seen.append(handlers.QgsCredentials.instance())
+        seen.append(base.QgsCredentials.instance())
         return MagicMock()
 
     qgis.metadata.createConnection.side_effect = create_connection
     qgis.server.create_postgresql_connection(
         name="fresh", connection_mode="service_only", service="s"
     )
-    assert isinstance(seen[0], handlers._QuietCredentials)
-    assert handlers.QgsCredentials.instance() == "gui-dialog"
+    assert isinstance(seen[0], base._QuietCredentials)
+    assert base.QgsCredentials.instance() == "gui-dialog"
     qgis.metadata.createConnection.side_effect = RuntimeError("refused")
     with pytest.raises(qgis.error, match="refused"):
         qgis.server.create_postgresql_connection(
             name="fresh", connection_mode="service_only", service="s"
         )
-    assert handlers.QgsCredentials.instance() == "gui-dialog"
+    assert base.QgsCredentials.instance() == "gui-dialog"
 
 
 @pytest.mark.parametrize(
@@ -206,14 +212,14 @@ class _ConnectionRefused(Exception):
 
 
 @pytest.fixture
-def saved_connection(handlers, qgis, monkeypatch):
+def saved_connection(handlers, base, qgis, monkeypatch):
     """A saved connection whose every database call records the QgsCredentials instance."""
     monkeypatch.setattr(handlers, "QgsProviderConnectionException", _ConnectionRefused)
     seen = []
 
     def record(result=None):
         def call(*_args, **_kwargs):
-            seen.append(handlers.QgsCredentials.instance())
+            seen.append(base.QgsCredentials.instance())
             return result
 
         return call
@@ -250,14 +256,14 @@ def saved_connection(handlers, qgis, monkeypatch):
     ],
 )
 def test_saved_connections_never_open_the_credentials_dialog(
-    handlers, qgis, saved_connection, command, params
+    base, qgis, saved_connection, command, params
 ):
     """#37 again: a stale saved password made libpq refuse, and QGIS opened a modal prompt."""
     _, seen = saved_connection
     getattr(qgis.server, command)(provider="postgres", connection="c", **params)
     assert seen, "the handler made no database call"
-    assert all(isinstance(instance, handlers._QuietCredentials) for instance in seen)
-    assert handlers.QgsCredentials.instance() == "gui-dialog"
+    assert all(isinstance(instance, base._QuietCredentials) for instance in seen)
+    assert base.QgsCredentials.instance() == "gui-dialog"
 
 
 def test_listing_tables_of_an_unreachable_database_is_a_command_error(qgis, saved_connection):

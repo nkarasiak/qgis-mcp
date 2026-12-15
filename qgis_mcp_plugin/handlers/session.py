@@ -171,7 +171,17 @@ class SessionHandlers:
         subset = layer.subsetString()
         if not subset:
             return layer.materialize(QgsFeatureRequest())
-        layer.setSubsetString("")
+        # QGIS refuses to change a filter while an edit session is open, and the
+        # memory provider applies the filter itself, so there is no unfiltered
+        # read to fall back on. Copying the filtered features would lose the
+        # rest for good on restore (the layer is truncated, then refilled), so
+        # refuse - nothing has been written yet.
+        if not layer.setSubsetString(""):
+            raise CommandError(
+                f"Cannot checkpoint memory layer {layer.name()!r}: its filter hides "
+                "features and QGIS will not lift it while the layer is being edited. "
+                "Commit or roll back its edits (or clear its filter), then try again."
+            )
         try:
             return layer.materialize(QgsFeatureRequest())
         finally:
