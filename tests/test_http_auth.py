@@ -3,8 +3,9 @@
 import pytest
 from starlette.applications import Starlette
 from starlette.responses import PlainTextResponse
-from starlette.routing import Route
+from starlette.routing import Route, WebSocketRoute
 from starlette.testclient import TestClient
+from starlette.websockets import WebSocketDisconnect
 
 from qgis_mcp.server import BearerTokenMiddleware, http_token, mcp
 
@@ -36,7 +37,12 @@ def _client():
     async def ok(_request):
         return PlainTextResponse("ok")
 
-    app = Starlette(routes=[Route("/mcp", ok, methods=["GET", "POST"])])
+    async def ws(websocket):
+        await websocket.accept()
+        await websocket.send_text("ok")
+        await websocket.close()
+
+    app = Starlette(routes=[Route("/mcp", ok, methods=["GET", "POST"]), WebSocketRoute("/ws", ws)])
     return TestClient(BearerTokenMiddleware(app, "s3cret"))
 
 
@@ -59,6 +65,15 @@ def test_the_bearer_token_lets_requests_through():
     response = _client().post("/mcp", headers={"Authorization": "Bearer s3cret"})
     assert response.status_code == 200
     assert response.text == "ok"
+
+
+def test_a_websocket_needs_the_token_too():
+    """Every non-HTTP scope passed unchecked, so a websocket route skipped the token."""
+    with pytest.raises(WebSocketDisconnect) as refused, _client().websocket_connect("/ws"):
+        pass
+    assert refused.value.code == 1008
+    with _client().websocket_connect("/ws", headers={"Authorization": "Bearer s3cret"}) as ws:
+        assert ws.receive_text() == "ok"
 
 
 def test_the_real_mcp_app_is_refused_without_the_token_and_served_with_it():
