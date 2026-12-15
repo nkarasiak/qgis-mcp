@@ -292,3 +292,62 @@ def test_configurator_writes_vscode_under_servers_with_a_type():
     assert '"mcp.json", "key": "servers"}' in src
     assert 'if client == "vscode":\n            # VS Code keys' in src
     assert 'return {"type": "stdio", **entry}' in src
+
+
+def test_non_interactive_never_deletes_a_real_plugin_directory(tmp_path):
+    """--non-interactive used to imply --force and rmtree a Plugin Manager install."""
+    target = tmp_path / "qgis_mcp_plugin"
+    target.mkdir()
+    try:
+        install._remove_target(target, force=False, interactive=False)
+    except SystemExit as exc:
+        assert "--force" in str(exc)
+    else:
+        raise AssertionError("expected SystemExit")
+    assert target.exists()
+    install._remove_target(target, force=True, interactive=False)
+    assert not target.exists()
+
+
+class _FakeCli:
+    """Stands in for `claude mcp ...`: add refuses an existing name, like the real one."""
+
+    def __init__(self, existing=None, add_works=True):
+        self.entry = existing
+        self.add_works = add_works
+        self.calls = []
+
+    def __call__(self, argv, **kwargs):
+        verb = argv[2]
+        self.calls.append(verb)
+        ok, out = True, ""
+        if verb == "add":
+            ok = self.entry is None and self.add_works
+            if ok:
+                self.entry = "new"
+        elif verb == "remove":
+            self.entry = None
+        elif verb == "get":
+            ok, out = self.entry is not None, f"qgis:\n  command: {self.entry}"
+        return __import__("subprocess").CompletedProcess(
+            argv, 0 if ok else 1, out, "" if ok else "err"
+        )
+
+
+def test_a_cli_entry_is_only_removed_when_adding_alone_failed(monkeypatch):
+    cli = _FakeCli()
+    monkeypatch.setattr(install.subprocess, "run", cli)
+    assert install._cli_register("claude", ["-s", "user"], ["uvx", "x"]).returncode == 0
+    assert cli.calls == ["add"], "nothing existed: no remove"
+
+    cli = _FakeCli(existing="old")
+    monkeypatch.setattr(install.subprocess, "run", cli)
+    assert install._cli_register("claude", [], ["uvx", "x"]).returncode == 0
+    assert cli.calls == ["add", "get", "remove", "add"] and cli.entry == "new"
+
+
+def test_a_failed_replacement_prints_the_entry_it_removed(monkeypatch, capsys):
+    cli = _FakeCli(existing="old-command", add_works=False)
+    monkeypatch.setattr(install.subprocess, "run", cli)
+    assert install._cli_register("codex", [], ["uvx", "x"]).returncode == 1
+    assert "old-command" in capsys.readouterr().out

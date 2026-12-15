@@ -304,7 +304,7 @@ def _hermes_instructions(remote: bool) -> None:
 # ── Plugin installation ────────────────────────────────────────────────────
 
 
-def _remove_target(target: Path, force: bool = False) -> None:
+def _remove_target(target: Path, force: bool = False, interactive: bool = True) -> None:
     """Remove a plugin target - handles files, symlinks, Windows junctions, and dirs.
 
     Path.is_symlink() returns False for Windows directory junctions (created via
@@ -312,7 +312,8 @@ def _remove_target(target: Path, force: bool = False) -> None:
     junctions before resorting to shutil.rmtree() on real directories.
 
     A real directory is a Plugin Manager install, not something this script put
-    there, so deleting it asks first unless `force` is set.
+    there, so deleting it asks first unless `force` is set. With no one to ask
+    (`--non-interactive`) it is left alone: only `--force` deletes it.
     """
     if target.is_symlink() or os.path.islink(target) or target.is_file():
         target.unlink()
@@ -323,6 +324,11 @@ def _remove_target(target: Path, force: bool = False) -> None:
             return
         except OSError:
             pass
+    if not force and not interactive:
+        sys.exit(
+            f"Aborted: {target} is a real directory (a Plugin Manager install?), not a "
+            "link. Pass --force to delete it, or remove it yourself."
+        )
     if not force:
         answer = input(f"  {target} is a real directory, not a link. Delete it? [y/N] ")
         if answer.strip().lower() not in ("y", "yes"):
@@ -330,7 +336,9 @@ def _remove_target(target: Path, force: bool = False) -> None:
     shutil.rmtree(target)
 
 
-def install_plugin(profile: str, version: str = "auto", force: bool = False) -> Path:
+def install_plugin(
+    profile: str, version: str = "auto", force: bool = False, interactive: bool = True
+) -> Path:
     plugins_dir = qgis_plugins_dir(profile, version)
     target = plugins_dir / "qgis_mcp_plugin"
 
@@ -339,7 +347,7 @@ def install_plugin(profile: str, version: str = "auto", force: bool = False) -> 
             print(f"  Plugin already linked: {target}")
             return target
         print(f"  Removing existing: {target}")
-        _remove_target(target, force)
+        _remove_target(target, force, interactive)
 
     plugins_dir.mkdir(parents=True, exist_ok=True)
 
@@ -359,10 +367,12 @@ def install_plugin(profile: str, version: str = "auto", force: bool = False) -> 
     return target
 
 
-def uninstall_plugin(profile: str, version: str = "auto", force: bool = False) -> None:
+def uninstall_plugin(
+    profile: str, version: str = "auto", force: bool = False, interactive: bool = True
+) -> None:
     target = qgis_plugins_dir(profile, version) / "qgis_mcp_plugin"
     if target.is_symlink() or target.exists() or os.path.islink(target):
-        _remove_target(target, force)
+        _remove_target(target, force, interactive)
         print(f"  Removed: {target}")
     else:
         print(f"  Not installed: {target}")
@@ -444,6 +454,30 @@ def _write_json(path: Path, data: dict) -> None:
     os.replace(tmp, path)
 
 
+def _cli_register(cli_bin: str, scope: list, add_args: list) -> subprocess.CompletedProcess:
+    """Register qgis with a client CLI's `mcp add`, replacing an existing entry safely.
+
+    `mcp add` refuses a name that exists, so an existing entry has to be removed
+    first; removing it unconditionally lost it whenever the add then failed.
+    The add is tried first, and only a failure leads to remove-then-add. If that
+    second add fails too, the entry that was there is printed so it can be put back.
+    """
+
+    def run(*args):
+        return subprocess.run([cli_bin, "mcp", *args], capture_output=True, text=True)
+
+    result = run("add", *scope, "qgis", "--", *add_args)
+    if result.returncode == 0:
+        return result
+    previous = run("get", "qgis")
+    run("remove", *scope, "qgis")
+    result = run("add", *scope, "qgis", "--", *add_args)
+    if result.returncode != 0 and previous.returncode == 0 and previous.stdout.strip():
+        print("  The previous qgis entry was removed and the new one failed. It was:")
+        print("    " + previous.stdout.strip().replace("\n", "\n    "))
+    return result
+
+
 def configure_client(client_name: str, remote: bool) -> None:
     registry = _client_registry()
     info = registry[client_name]
@@ -477,28 +511,11 @@ def configure_client(client_name: str, remote: bool) -> None:
 
         if cli_name == "claude":
             # Claude Code supports scoped installs; use user scope for QGIS (global tool)
-            subprocess.run(
-                [cli_bin, "mcp", "remove", "-s", "user", "qgis"],
-                capture_output=True,
-            )
-            result = subprocess.run(
-                [cli_bin, "mcp", "add", "-s", "user", "qgis", "--", *add_args],
-                capture_output=True,
-                text=True,
-            )
-            label = "Claude Code (user scope)"
+            scope, label = ["-s", "user"], "Claude Code (user scope)"
         else:
             # Codex CLI: `codex mcp add <name> -- <cmd> [args...]`
-            subprocess.run(
-                [cli_bin, "mcp", "remove", "qgis"],
-                capture_output=True,
-            )
-            result = subprocess.run(
-                [cli_bin, "mcp", "add", "qgis", "--", *add_args],
-                capture_output=True,
-                text=True,
-            )
-            label = "Codex CLI"
+            scope, label = [], "Codex CLI"
+        result = _cli_register(cli_bin, scope, add_args)
 
         if result.returncode == 0:
             print(f"  Configured {label}.")
@@ -664,10 +681,10 @@ def _parse_args() -> argparse.Namespace:
 def _do_plugin(args: argparse.Namespace, qgis_ver: str, force: bool) -> None:
     if args.uninstall:
         print("[1/3] Removing QGIS plugin...")
-        uninstall_plugin(args.profile, qgis_ver, force)
+        uninstall_plugin(args.profile, qgis_ver, force, not args.non_interactive)
     else:
         print("[1/3] Installing QGIS plugin...")
-        install_plugin(args.profile, qgis_ver, force)
+        install_plugin(args.profile, qgis_ver, force, not args.non_interactive)
 
 
 def _do_deps(args: argparse.Namespace) -> None:
@@ -715,7 +732,8 @@ def main() -> None:
     if invalid:
         sys.exit(f"Unknown clients: {', '.join(invalid)}.  Valid: {', '.join(sorted(valid))}")
 
-    force = args.force or args.non_interactive
+    # Not args.non_interactive too: that deleted a Plugin Manager install unasked.
+    force = args.force
     qgis_ver = args.qgis_version
     if qgis_ver == "auto":
         qgis_ver = _detect_qgis_version()
