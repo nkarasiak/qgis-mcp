@@ -40,7 +40,7 @@ from ..compat import MSG_INFO
 from ..constants import PLUGIN_PACKAGE, plugin_version
 from ..errors import CommandError
 from ..registry import command
-from ..wire import audit_log_path, secret_setting_key
+from ..wire import audit_log_path, code_running_setting, secret_setting_key
 
 
 class _CodeDeadline(BaseException):
@@ -452,6 +452,15 @@ class SystemHandlers:
 
     @command
     def set_setting(self, key, value, **kwargs):
+        # With execute_code refused (restricted mode, QGIS_MCP_DENY), turning
+        # macros on and then loading a project would run that project's Python
+        # anyway: the deny would be undone by two allowed commands.
+        allowed = getattr(self, "_allowed", None)
+        if allowed is not None and "execute_code" not in allowed and code_running_setting(key):
+            raise CommandError(
+                f"Refusing to set {key}: it lets projects run Python, and execute_code is "
+                "not allowed here"
+            )
         settings = QgsSettings()
         settings.setValue(key, value)
         return {"ok": True, "key": key}

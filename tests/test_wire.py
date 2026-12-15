@@ -442,3 +442,18 @@ def test_secret_setting_keys_are_recognized(key):
 )
 def test_ordinary_setting_keys_are_not_secret(key):
     assert not wire.secret_setting_key(key)
+
+
+@pytest.mark.parametrize(
+    ("key", "expected"),
+    [
+        ("qgis/enableMacros", True),
+        ("qgis\\EnableMacros", True),
+        ("qgis/enablePythonEmbedded", True),
+        ("qgis/enableMacrosLog", False),
+        ("locale/userLocale", False),
+        ("", False),
+    ],
+)
+def test_code_running_settings_are_recognized(key, expected):
+    assert wire.code_running_setting(key) is expected

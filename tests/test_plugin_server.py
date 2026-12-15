@@ -373,3 +373,24 @@ def test_an_unknown_command_type_is_echoed_shortened(server):
     response = server.execute_command({"type": "x" * 100000})
     assert response["status"] == "error"
     assert len(response["message"]) < 200 and "100000 chars" in response["message"]
+
+
+def test_set_setting_cannot_turn_macros_on_when_execute_code_is_refused(server, server_module):
+    """Denying execute_code, then enabling macros and loading a project, ran Python anyway."""
+    server._allowed = frozenset({"set_setting", "load_project"})
+    with pytest.raises(server_module.CommandError, match="execute_code is not allowed"):
+        server.set_setting("qgis/enableMacros", "Always")
+
+
+def test_set_setting_can_turn_macros_on_when_execute_code_is_allowed(server, monkeypatch):
+    import qgis_mcp_plugin.handlers.system as system
+
+    written = {}
+    monkeypatch.setattr(
+        system,
+        "QgsSettings",
+        lambda: type("S", (), {"setValue": lambda self, k, v: written.update({k: v})})(),
+    )
+    server._allowed = None
+    assert server.set_setting("qgis/enableMacros", "Always")["ok"] is True
+    assert written == {"qgis/enableMacros": "Always"}

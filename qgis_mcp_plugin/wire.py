@@ -342,6 +342,17 @@ def secret_setting_key(key):
     return last in _SECRET_KEY_EXACT or any(part in last for part in _SECRET_KEY_PARTS)
 
 
+# QgsSettings keys that let a loaded project run its own Python: macros, and
+# their newer "embedded Python" spelling. Matched on the last segment.
+_CODE_RUNNING_SETTINGS = frozenset({"enablemacros", "enablepythonembedded"})
+
+
+def code_running_setting(key):
+    """Whether writing *key* would let projects run embedded Python on load."""
+    segments = [s for s in str(key).replace("\\", "/").split("/") if s]
+    return bool(segments) and segments[-1].lower() in _CODE_RUNNING_SETTINGS
+
+
 # Errnos meaning "socket buffer full, try again later" rather than a real error.
 _WOULD_BLOCK = frozenset({errno.EAGAIN, errno.EWOULDBLOCK})
 
