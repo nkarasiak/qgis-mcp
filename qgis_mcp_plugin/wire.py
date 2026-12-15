@@ -263,6 +263,9 @@ def read_cap_refusal(cmd_type, params, defaults, caps):
 # plugin. Time, command name, outcome and duration only - never parameters or
 # results - so the file holds no project data and can be kept.
 AUDIT_MAX_BYTES = 5 * 1024 * 1024
+# Older files kept, <path>.1 (newest) to <path>.5: with only .1, about 10 MB of
+# auth_failed lines from a token-less peer was enough to push all history out.
+AUDIT_BACKUPS = 5
 _MAX_AUDIT_NAME = 64
 
 
@@ -272,7 +275,7 @@ def audit_log_path(environ):
     return os.path.expanduser(raw) if raw else None
 
 
-def audit_line(command, outcome, seconds, when=None, known=None):
+def audit_line(command, outcome, seconds, when=None, known=None, suppressed=0):
     """One audit record as a JSON line (no trailing newline).
 
     *command* comes off the socket, so anything that is not a short string is
@@ -284,18 +287,22 @@ def audit_line(command, outcome, seconds, when=None, known=None):
         command = "<invalid>"
     elif known is not None and command not in known:
         command = "<unknown>"
-    return json.dumps(
-        {
-            "ts": time.strftime("%Y-%m-%dT%H:%M:%S%z", time.localtime(when)),
-            "command": command,
-            "outcome": outcome,
-            "ms": max(0, int(seconds * 1000)),
-        }
-    )
+    record = {
+        "ts": time.strftime("%Y-%m-%dT%H:%M:%S%z", time.localtime(when)),
+        "command": command,
+        "outcome": outcome,
+        "ms": max(0, int(seconds * 1000)),
+    }
+    if suppressed:
+        # Lines of this outcome not written since the last one (rate limit).
+        record["suppressed"] = int(suppressed)
+    return json.dumps(record)
 
 
-def append_audit(path, line, max_bytes=AUDIT_MAX_BYTES):
-    """Append *line*, moving a file past *max_bytes* to ``<path>.1`` first.
+def append_audit(path, line, max_bytes=AUDIT_MAX_BYTES, backups=AUDIT_BACKUPS):
+    """Append *line*, rotating a file past *max_bytes* to ``<path>.1`` first.
+
+    Rotation shifts ``.1`` .. ``.<backups - 1>`` up by one, dropping the oldest.
 
     Returns the OSError instead of raising it: a full disk or a read-only
     folder must never fail the command being audited.
@@ -305,6 +312,9 @@ def append_audit(path, line, max_bytes=AUDIT_MAX_BYTES):
         if folder:
             os.makedirs(folder, exist_ok=True)
         if os.path.exists(path) and os.path.getsize(path) > max_bytes:
+            for n in range(backups - 1, 0, -1):
+                if os.path.exists(f"{path}.{n}"):
+                    os.replace(f"{path}.{n}", f"{path}.{n + 1}")
             os.replace(path, path + ".1")
         with open(path, "a", encoding="utf-8") as fh:
             fh.write(line + "\n")

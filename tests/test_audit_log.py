@@ -202,3 +202,29 @@ def test_an_unwritable_log_never_fails_the_command(server, tmp_path, monkeypatch
 def test_diagnose_reports_the_path(server, audit):
     checks = server._dispatch({"type": "diagnose"})["result"]["checks"]
     assert {"name": "audit_log", "status": "ok", "detail": str(audit)} in checks
+
+
+def test_rotation_keeps_five_older_files(tmp_path):
+    path = str(tmp_path / "audit.log")
+    for i in range(8):
+        wire.append_audit(path, f"line{i}", max_bytes=1)
+    assert (tmp_path / "audit.log").read_text() == "line7\n"
+    assert (tmp_path / "audit.log.1").read_text() == "line6\n"
+    assert (tmp_path / "audit.log.5").read_text() == "line2\n"
+    assert not (tmp_path / "audit.log.6").exists()
+
+
+def test_auth_failures_are_rate_limited_and_counted(server, audit, monkeypatch, plugin):
+    """A token-less peer reconnecting forever wrote one line per failure."""
+    monkeypatch.setenv("QGIS_MCP_TOKEN", "right")
+    clock = [100.0]
+    monkeypatch.setattr(plugin.time, "monotonic", lambda: clock[0])
+    for _ in range(50):
+        server.execute_command({"type": "ping", "token": "wrong"})
+    clock[0] += 1.5
+    server.execute_command({"type": "ping", "token": "wrong"})
+    server.execute_command({"type": "ping", "token": "right"})
+
+    lines = _lines(audit)
+    assert [r["outcome"] for r in lines] == ["auth_failed", "auth_failed", "success"]
+    assert "suppressed" not in lines[0] and lines[1]["suppressed"] == 49

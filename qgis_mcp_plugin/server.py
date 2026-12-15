@@ -173,6 +173,10 @@ class QgisMCPServer(
         # every slot is taken.
         self._connected_at: dict[socket.socket, float] = {}
         self._authenticated: set[socket.socket] = set()
+        # The auth_failed audit rate limit: when the last line was written, and
+        # how many were left out since.
+        self._auth_audited_at = None
+        self._auth_audit_suppressed = 0
         self.timer = None
         self._message_log = deque(maxlen=1000)
         self.start_error = None  # why start() failed, for the UI to report
@@ -737,12 +741,27 @@ class QgisMCPServer(
     # Path the last audit write failed on, so the QGIS log says so once, not per call.
     _audit_failed_path = None
 
+    # At most one auth_failed line a second: anyone who can connect can fail
+    # auth without the token, and a line for each failure filled the log.
+    _AUTH_AUDIT_INTERVAL: ClassVar[float] = 1.0
+
     def _audit(self, cmd_type, outcome, started):
         """Append one line to QGIS_MCP_AUDIT_LOG, if set. Never raises."""
         path = audit_log_path(os.environ)
         if path is None:
             return
-        line = audit_line(cmd_type, outcome, time.monotonic() - started, known=COMMANDS)
+        suppressed = 0
+        if outcome == "auth_failed":
+            now = time.monotonic()
+            last = self._auth_audited_at
+            if last is not None and now - last < self._AUTH_AUDIT_INTERVAL:
+                self._auth_audit_suppressed += 1
+                return
+            self._auth_audited_at = now
+            suppressed, self._auth_audit_suppressed = self._auth_audit_suppressed, 0
+        line = audit_line(
+            cmd_type, outcome, time.monotonic() - started, known=COMMANDS, suppressed=suppressed
+        )
         error = append_audit(path, line)
         if error is None:
             self._audit_failed_path = None
