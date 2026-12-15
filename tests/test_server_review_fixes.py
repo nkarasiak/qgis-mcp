@@ -122,3 +122,14 @@ async def test_a_malformed_batch_is_a_tool_error_not_a_masked_type_error(mock_co
     with pytest.raises(srv.ToolError, match="must be"):
         await srv.batch_commands(make_ctx(), commands)
     mock_connection.send_command.assert_not_called()
+
+
+def test_restricted_mode_serves_the_layer_resources():
+    """qgis://layers/{id}/info and /schema send commands no tool sends: restricted
+    mode refused them, and naming one in QGIS_MCP_ALLOW made the server exit."""
+    from qgis_mcp.protocol import READ_ONLY_COMMANDS, allowed_commands
+
+    assert {"get_layer_info", "get_layer_schema"} <= READ_ONLY_COMMANDS
+    env = {"QGIS_MCP_MODE": "restricted", "QGIS_MCP_DENY": "get_layer_schema"}
+    allowed = allowed_commands(env, srv._known_commands)
+    assert "get_layer_info" in allowed and "get_layer_schema" not in allowed

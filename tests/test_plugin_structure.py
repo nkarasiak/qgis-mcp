@@ -206,7 +206,11 @@ def test_deliberate_command_errors_are_not_rewrapped():
 
 
 def _commands_of_read_only_tools():
-    """Commands sent by granular tools annotated readOnlyHint=True."""
+    """Commands sent by granular tools annotated readOnlyHint=True, and by resources.
+
+    A resource is read-only by definition; restricted mode refused the ones only
+    resources send, breaking qgis://layers/{id}/info and /schema there.
+    """
     commands = set()
     for node in ast.walk(ast.parse(_read(os.path.join(MCP_SRC, "server.py")))):
         if not isinstance(node, ast.AsyncFunctionDef):
@@ -216,11 +220,19 @@ def _commands_of_read_only_tools():
             for d in node.decorator_list
             if isinstance(d, ast.Call) and getattr(d.func, "attr", None) == "tool"
         ]
-        read_only = tools and any(
-            isinstance(k, ast.keyword)
-            and k.arg == "readOnlyHint"
-            and getattr(k.value, "value", None) is True
-            for k in ast.walk(tools[0])
+        resource = any(
+            isinstance(d, ast.Call) and getattr(d.func, "attr", None) == "resource"
+            for d in node.decorator_list
+        )
+        read_only = (
+            resource
+            or tools
+            and any(
+                isinstance(k, ast.keyword)
+                and k.arg == "readOnlyHint"
+                and getattr(k.value, "value", None) is True
+                for k in ast.walk(tools[0])
+            )
         )
         if not read_only:
             continue

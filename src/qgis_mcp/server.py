@@ -3305,11 +3305,13 @@ _tool_mode = os.environ.get("QGIS_MCP_TOOL_MODE", "granular")
 _tool_commands = {"render_map": "render_map_base64", "batch_commands": "batch"}
 # The commands the granular tools send: what QGIS_MCP_ALLOW=* stands for, and
 # what a name in QGIS_MCP_ALLOW / QGIS_MCP_DENY is checked against.
+# Commands only the qgis://layers/{id}/info and /schema resources send.
+_RESOURCE_COMMANDS = {"get_layer_info", "get_layer_schema"}
 _known_commands = {
     _tool_commands.get(_name, _name)
     for _name in mcp._tool_manager._tools
     if _name != "list_qgis_instances"
-}
+} | _RESOURCE_COMMANDS
 try:
     _allowed_commands = allowed_commands(os.environ, _known_commands)
 except ValueError as exc:
