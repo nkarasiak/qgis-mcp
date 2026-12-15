@@ -48,7 +48,7 @@ from mcp.types import (
 )
 from pydantic import BaseModel, Field
 
-from qgis_mcp.client import QgisMCPClient, ResponseRejected
+from qgis_mcp.client import QgisMCPClient, ResponseLost, ResponseRejected
 from qgis_mcp.helpers import (
     BATCH_BLOCKED_COMMANDS,
     DEFAULT_HOST,
@@ -395,13 +395,14 @@ def _send_sync(
                 last_exc = exc
                 _invalidate_connection(name)
                 if isinstance(exc, (CommandTimeout, ResponseRejected)):
-                    # QGIS has the command and is still working on it; only the
-                    # response was abandoned. Retrying would run it a second
-                    # time: the layer added twice, the file written twice. A slow
-                    # *connect* is a plain ConnectionError from
-                    # get_qgis_connection() and does keep its retries.
+                    # QGIS has (or may have) run the command; only the response
+                    # was lost - timed out, unreadable, or the connection dropped
+                    # after the send (ResponseLost). Retrying would run it a
+                    # second time: the layer added twice, the file written twice.
+                    # A slow *connect*, or a socket found closed before sending,
+                    # is a plain ConnectionError and keeps its retries.
                     logger.warning(
-                        "Command %r timed out on instance %r - not retrying (%s)",
+                        "Command %r lost its response on instance %r - not retrying (%s)",
                         command_type,
                         name,
                         exc,
@@ -479,7 +480,9 @@ async def _send(
         )
     except Exception as exc:
         message = str(exc)
-        hint = _get_error_hint(message)
+        # ResponseLost already says what to do; the generic "connection" hint
+        # (start the plugin) would point at the wrong thing.
+        hint = None if isinstance(exc, ResponseLost) else _get_error_hint(message)
         if hint:
             logger.warning(f"Error hint added for: {message}")
             message = f"{message}\n\nHINT: {hint}"

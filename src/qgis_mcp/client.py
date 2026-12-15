@@ -42,6 +42,17 @@ class ResponseRejected(ConnectionError):
     """
 
 
+class ResponseLost(ResponseRejected):
+    """The whole request went out, then the connection failed before its response came back.
+
+    QGIS runs a command as soon as it has read the full frame, so it may well
+    have run this one - the plugin stopped or reloaded with the response still
+    queued, say. Never retried, like its parent: a retry would add the features
+    or write the file a second time. A connection already closed *before* the
+    send is caught by :meth:`QgisMCPClient._check_alive` and stays retryable.
+    """
+
+
 class QgisMCPClient:
     def __init__(self, host=DEFAULT_HOST, port=DEFAULT_PORT):
         self.host = host
@@ -119,6 +130,29 @@ class QgisMCPClient:
             self.socket.settimeout(timeout)
             self._current_timeout = timeout
 
+    def _check_alive(self):
+        """Raise a (retryable) ``ConnectionError`` if the peer already closed this socket.
+
+        A pooled socket outlives a QGIS restart or a plugin reload, and on a
+        closed socket the first ``sendall`` still succeeds: the failure only
+        shows on the read, where it is indistinguishable from QGIS dropping the
+        connection *after* running the command. A non-blocking peek before
+        sending tells the two apart. Bytes waiting here are stray (nothing is
+        outstanding between commands), so the stream is desynced: also drop it.
+        """
+        self._set_timeout(0.0)
+        try:
+            stray = self.socket.recv(1, socket.MSG_PEEK)
+        except (BlockingIOError, InterruptedError):
+            return  # alive, nothing pending: the normal case
+        except OSError as err:
+            self.disconnect()
+            raise ConnectionError(f"Connection lost before sending: {err}") from err
+        self.disconnect()
+        if not stray:
+            raise ConnectionError("Connection closed by QGIS before sending")
+        raise ConnectionError("Unexpected data pending on the connection before sending")
+
     def send_command(self, command_type, params=None, timeout=TIMEOUT_DEFAULT):
         if not self.socket:
             raise ConnectionError("Not connected to server")
@@ -148,6 +182,9 @@ class QgisMCPClient:
         if token:
             command["token"] = token
 
+        # Set once the full frame is out: from then on QGIS may have run the
+        # command, so a failure must not be reported as retryable.
+        sent = False
         try:
             data = json.dumps(command).encode("utf-8")
             header = HEADER_STRUCT.pack(len(data))
@@ -157,6 +194,7 @@ class QgisMCPClient:
             # the caller asked for would cover only half the round trip. A
             # timeout raised here lands in the same TimeoutError handler below,
             # which closes the half written frame's socket.
+            self._check_alive()
             self._set_timeout(timeout)
             # Two separate sendall() calls avoid allocating a header+data copy.
             # Benchmarks show this is ~2x faster for 1MB payloads (159us vs 312us)
@@ -164,6 +202,7 @@ class QgisMCPClient:
             # header isn't delayed waiting for the data send.
             self.socket.sendall(header)
             self.socket.sendall(data)
+            sent = True
 
             resp_header = self._recv_exact(4)
             resp_len = HEADER_STRUCT.unpack(resp_header)[0]
@@ -191,16 +230,22 @@ class QgisMCPClient:
                 "program may hold the port. Give the QGIS plugin its own port (the "
                 "dropdown next to its toolbar button) and set QGIS_MCP_PORT to match."
             ) from err
-        except (BrokenPipeError, ConnectionResetError, ConnectionAbortedError, ConnectionError):
+        except ResponseRejected:
             self.disconnect()
-            raise  # Let callers handle reconnection
+            raise
         except Exception as e:
-            # Any other exception during framed I/O (e.g. _recv_exact's
-            # "Response too large" guard, json errors, struct errors) leaves
-            # the socket in an unknown state - close it so we don't reuse a
-            # desynced stream on the next call.
-            logger.exception("Error sending command")
+            # Any failure during framed I/O leaves the socket in an unknown
+            # state - close it so we don't reuse a desynced stream.
             self.disconnect()
+            if sent:
+                logger.warning("Connection lost after sending %r (%s)", command_type, e)
+                raise ResponseLost(
+                    f"The connection to QGIS was lost after {command_type!r} was sent ({e}). "
+                    "QGIS may have run it: check the project before repeating it."
+                ) from e
+            if isinstance(e, ConnectionError):
+                raise  # nothing reached QGIS: callers reconnect and retry
+            logger.exception("Error sending command")
             raise ConnectionError(f"Send command failed: {e}") from e
 
     # --- Convenience methods (existing) ---

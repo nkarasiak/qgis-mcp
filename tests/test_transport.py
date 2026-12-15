@@ -2,6 +2,8 @@
 
 import json
 import re
+import socket
+import threading
 from unittest.mock import MagicMock, patch
 
 import pytest
@@ -9,9 +11,10 @@ from conftest import make_ctx
 
 import qgis_mcp.server as srv
 from qgis_mcp import protocol
+from qgis_mcp.client import ResponseLost
 from qgis_mcp.helpers import HEADER_STRUCT, enrich_diagnose, get_auth_token
 from qgis_mcp.protocol import CommandTimeout, get_client_version
-from qgis_mcp.server import QgisMCPClient, ToolError, _send_sync
+from qgis_mcp.server import QgisMCPClient, ToolError, _send, _send_sync
 
 
 def test_send_unwraps_success_envelope(mock_connection):
@@ -230,6 +233,8 @@ def _client_capturing_send(response):
     response, so we can inspect the exact command payload that was sent."""
     client = QgisMCPClient()
     client.socket = MagicMock()
+    # The pre-send liveness peek: an idle, open socket has nothing to read.
+    client.socket.recv.side_effect = BlockingIOError
     sent = bytearray()
     client.socket.sendall.side_effect = lambda b: sent.extend(b)
 
@@ -309,3 +314,139 @@ def test_client_version_is_length_capped():
             assert len(protocol.get_client_version()) == protocol.MAX_VERSION_LENGTH
     finally:
         protocol._client_version = original
+
+
+# --- A connection lost after the send must not be retried (the command may have run) ---
+
+
+def _read_frame(conn):
+    header = b""
+    while len(header) < 4:
+        chunk = conn.recv(4 - len(header))
+        if not chunk:
+            return None
+        header += chunk
+    (length,) = HEADER_STRUCT.unpack(header)
+    body = b""
+    while len(body) < length:
+        chunk = conn.recv(length - len(body))
+        if not chunk:
+            return None
+        body += chunk
+    return json.loads(body)
+
+
+class _FakeQgis:
+    """A loopback listener standing in for the plugin, scripted per connection.
+
+    Each entry of *script* handles one accepted connection: "run_then_drop"
+    reads a command, counts it as run, and closes without answering (the plugin
+    stopped with the response still queued); "drop_at_once" closes before any
+    command arrives (a pooled socket gone stale); "answer" runs and replies.
+    """
+
+    def __init__(self, script):
+        self.script = list(script)
+        self.ran = []
+        self.listener = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+        self.listener.bind(("127.0.0.1", 0))
+        self.listener.listen(5)
+        self.port = self.listener.getsockname()[1]
+        self.thread = threading.Thread(target=self._serve, daemon=True)
+        self.thread.start()
+
+    def _serve(self):
+        for step in self.script:
+            conn, _ = self.listener.accept()
+            with conn:
+                if step == "drop_at_once":
+                    continue
+                while (cmd := _read_frame(conn)) is not None:
+                    self.ran.append(cmd["type"])
+                    if step == "run_then_drop":
+                        break
+                    body = json.dumps({"status": "success", "result": {"ok": True}}).encode()
+                    conn.sendall(HEADER_STRUCT.pack(len(body)) + body)
+
+    def close(self):
+        self.listener.close()
+
+
+@pytest.fixture
+def fake_qgis(monkeypatch):
+    servers = []
+
+    def make(*script):
+        server = _FakeQgis(script)
+        servers.append(server)
+        monkeypatch.setenv("QGIS_MCP_HOST", "127.0.0.1")
+        monkeypatch.setenv("QGIS_MCP_PORT", str(server.port))
+        monkeypatch.delenv("QGIS_MCP_INSTANCES", raising=False)
+        srv._qgis_connections.clear()
+        srv._connection_validated_at.clear()
+        return server
+
+    yield make
+    for server in servers:
+        server.close()
+    srv._qgis_connections.clear()
+    srv._connection_validated_at.clear()
+
+
+def test_connection_dropped_after_send_is_not_retried(fake_qgis, connected):
+    """QGIS read the whole frame, so it may have run the command: a retry would add it twice."""
+    qgis = fake_qgis("run_then_drop", "answer")
+    connected("default")
+    with patch("qgis_mcp.server.time.sleep"), pytest.raises(ResponseLost, match="may have run"):
+        _send_sync("add_features", {"layer_id": "l", "features": [{}]})
+    assert qgis.ran == ["add_features"]
+
+
+def test_stale_pooled_socket_is_retried_once_on_a_new_connection(fake_qgis, connected):
+    """A socket QGIS closed before the send carries nothing to QGIS, so reconnecting is safe."""
+    qgis = fake_qgis("drop_at_once", "answer")
+    connected("default")
+    conn = srv.get_qgis_connection("default")  # pooled; the fake closes it at once
+    # Wait until the close has landed (EOF readable), without consuming anything.
+    conn.socket.settimeout(2)
+    assert conn.socket.recv(1, socket.MSG_PEEK) == b""
+    conn._current_timeout = 2
+    # getpeername() still succeeds on the dead socket, so the pool hands it out.
+
+    with patch("qgis_mcp.server.time.sleep") as mock_sleep:
+        assert _send_sync("add_features", {"layer_id": "l", "features": [{}]}) == {"ok": True}
+    assert qgis.ran == ["add_features"]
+    assert mock_sleep.call_count == 1  # one retry, onto the fresh connection
+
+
+def test_check_alive_flags_a_closed_peer_as_retryable():
+    a, b = socket.socketpair()
+    client = QgisMCPClient()
+    client.socket = a
+    b.close()
+    with pytest.raises(ConnectionError) as info:
+        client._check_alive()
+    assert not isinstance(info.value, ResponseLost)
+    assert client.socket is None
+
+
+def test_check_alive_passes_an_idle_open_socket():
+    a, b = socket.socketpair()
+    try:
+        client = QgisMCPClient()
+        client.socket = a
+        client._check_alive()
+        assert client.socket is a
+    finally:
+        a.close()
+        b.close()
+
+
+@pytest.mark.asyncio
+async def test_response_lost_reaches_the_client_without_the_start_plugin_hint(fake_qgis, connected):
+    fake_qgis("run_then_drop")
+    connected("default")
+    with patch("qgis_mcp.server.time.sleep"), pytest.raises(ToolError) as info:
+        await _send("delete_features", {"layer_id": "l", "fids": [1]})
+    assert "may have run" in str(info.value)
+    assert "HINT" not in str(info.value)
