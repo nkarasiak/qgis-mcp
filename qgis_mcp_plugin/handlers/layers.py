@@ -238,7 +238,8 @@ class LayerHandlers:
                 "xmax": extent.xMaximum(),
                 "ymax": extent.yMaximum(),
             },
-            "source": layer.source(),
+            # A database or web source can carry its password inline.
+            "source": self._redact_uri(layer.source()),
             "provider": layer.providerType(),
             "is_valid": layer.isValid(),
         }

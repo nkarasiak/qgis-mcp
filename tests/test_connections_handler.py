@@ -175,6 +175,17 @@ def test_connection_test_never_opens_the_credentials_dialog(base, qgis):
         ('dbname="gis" password="se\\"cret"', 'dbname="gis" password=***'),
         ("host=db sslpassword=secret port=5432", "host=db sslpassword=*** port=5432"),
         ("host=db pwd=secret", "host=db pwd=***"),
+        # A URL's userinfo (web/XYZ layer sources); a password may hold ':'.
+        (
+            "type=xyz&url=https://bob:s3:cr%2Ft@tiles.example.com/{z}/{x}/{y}.png",
+            "type=xyz&url=https://bob:***@tiles.example.com/{z}/{x}/{y}.png",
+        ),
+        # A port, or an @ later in the path, is not a password.
+        (
+            "url=https://tiles.example.com:8080/{z}@2x.png",
+            "url=https://tiles.example.com:8080/{z}@2x.png",
+        ),
+        ("url=https://bob@host/x", "url=https://bob@host/x"),
     ],
 )
 def test_redact_uri_leaves_no_secret_behind(server_class, uri, expected):
@@ -271,3 +282,25 @@ def test_listing_tables_of_an_unreachable_database_is_a_command_error(qgis, save
     conn.tables.side_effect = _ConnectionRefused("Connection failed")
     with pytest.raises(qgis.error, match="Connection failed"):
         qgis.server.list_connection_tables(provider="postgres", connection="c", schema="public")
+
+
+def test_get_layer_info_redacts_the_layer_source(plugin_handlers, monkeypatch):
+    """A PostGIS layer added with an inline password must not hand it back."""
+    layers = plugin_handlers.layers
+    layer = MagicMock()
+    layer.source.return_value = (
+        "dbname='gis' host=db user='u' password='hunter2' table=\"public\".\"roads\""
+    )
+    layer.type.return_value = object()  # neither vector nor raster: only the common keys
+
+    class Server(layers.LayerHandlers, plugin_handlers.base.HandlerBase):
+        pass
+
+    server = Server()
+    monkeypatch.setattr(server, "_layer", lambda _id: layer)
+    monkeypatch.setattr(server, "_get_layer_type", lambda _layer: "vector", raising=False)
+
+    info = server.get_layer_info("roads")
+
+    assert "hunter2" not in info["source"]
+    assert "password=***" in info["source"] and "table=" in info["source"]

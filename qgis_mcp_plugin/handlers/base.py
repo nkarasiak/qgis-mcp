@@ -5,6 +5,7 @@ without importing each other.
 """
 
 import contextlib
+import re
 
 from qgis.core import (
     QgsCoordinateReferenceSystem,
@@ -33,6 +34,30 @@ class _QuietCredentials(QgsCredentials):
 
 class HandlerBase:
     """Layer lookup and value conversion used by every other mixin."""
+
+    # Data source URIs carry saved credentials; never hand those to a client.
+    # A quoted value may contain a backslash-escaped quote, so the quoted branches
+    # consume escape pairs rather than stopping at the first inner quote. libpq
+    # `sslpassword` is spelled out because \b never falls inside a longer word.
+    _URI_SECRET_RE = re.compile(
+        r"\b(sslpassword|password|pass|pwd)="
+        r"('(?:\\.|[^'\\])*'|\"(?:\\.|[^\"\\])*\"|\S*)",
+        re.IGNORECASE,
+    )
+    # A URL's own user:password@ (web and XYZ layer sources). The userinfo ends
+    # at the first @ and cannot hold a raw / ? # (RFC 3986: those are %-encoded),
+    # so an @ later in the path - "@2x.png" tiles - is left alone.
+    _URL_USERINFO_RE = re.compile(r"(://[^/?#\s:@'\"]+):[^@/?#\s'\"]*@")
+
+    @classmethod
+    def _redact_uri(cls, uri):
+        """*uri* with every password replaced by ``***``.
+
+        Used on connection URIs and layer sources before they leave the plugin,
+        and by ``_dispatch`` on every error message and its log line.
+        """
+        redacted = cls._URI_SECRET_RE.sub(r"\1=***", uri or "")
+        return cls._URL_USERINFO_RE.sub(r"\1:***@", redacted)
 
     @staticmethod
     @contextlib.contextmanager

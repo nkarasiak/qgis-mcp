@@ -6,7 +6,6 @@ from the libpq service file (pg_service.conf), or both, never from a password.
 """
 
 import contextlib
-import re
 from typing import ClassVar
 
 from qgis.core import (
@@ -43,16 +42,6 @@ from ..registry import command
 class ConnectionHandlers:
     """Saved data source connections - the Browser panel entries."""
 
-    # Connection URIs carry saved credentials; never hand those to a client.
-    # A quoted value may contain a backslash-escaped quote, so the quoted branches
-    # consume escape pairs rather than stopping at the first inner quote. libpq
-    # `sslpassword` is spelled out because \b never falls inside a longer word.
-    _URI_SECRET_RE = re.compile(
-        r"\b(sslpassword|password|pass|pwd)="
-        r"('(?:\\.|[^'\\])*'|\"(?:\\.|[^\"\\])*\"|\S*)",
-        re.IGNORECASE,
-    )
-
     _CONN_TABLE_FLAG_NAMES: ClassVar[tuple] = (
         ("vector", CONN_TABLE_VECTOR),
         ("raster", CONN_TABLE_RASTER),
@@ -68,10 +57,6 @@ class ConnectionHandlers:
         "verify-ca": URI_SSL_VERIFY_CA,
         "verify-full": URI_SSL_VERIFY_FULL,
     }
-
-    @classmethod
-    def _redact_uri(cls, uri):
-        return cls._URI_SECRET_RE.sub(r"\1=***", uri or "")
 
     def _connection(self, provider, connection):
         """Look up a saved provider connection by name, or raise."""
