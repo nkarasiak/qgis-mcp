@@ -149,6 +149,22 @@ class HandlerBase:
         return layer
 
     @classmethod
+    def _get_writable_vector_layer(cls, layer_id):
+        """The vector layer with *layer_id*, or raise if the user made it read-only.
+
+        Without an edit session, writes go straight to the data provider, which
+        knows nothing of the layer's read-only flag (Project Properties > Data
+        Sources); start_editing refuses such a layer, and so must every write.
+        """
+        layer = cls._get_vector_layer(layer_id)
+        if layer.readOnly():
+            raise CommandError(
+                f"'{layer.name()}' is read-only in this project (Project Properties > "
+                "Data Sources); clear that flag to change it"
+            )
+        return layer
+
+    @classmethod
     def _get_raster_layer(cls, layer_id):
         """The layer with *layer_id*, or raise unless it is a raster layer."""
         layer = cls._layer(layer_id)

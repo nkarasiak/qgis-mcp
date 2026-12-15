@@ -232,7 +232,7 @@ class FeatureHandlers:
     @command
     def add_features(self, layer_id, features, crs=None, **kwargs):
         """Add features; geometry_wkt is in *crs* when given, else the layer CRS."""
-        layer = self._get_vector_layer(layer_id)
+        layer = self._get_writable_vector_layer(layer_id)
         dp = layer.dataProvider()
         to_layer = None
         if crs:
@@ -312,7 +312,7 @@ class FeatureHandlers:
 
     @command
     def update_features(self, layer_id, updates, **kwargs):
-        layer = self._get_vector_layer(layer_id)
+        layer = self._get_writable_vector_layer(layer_id)
         dp = layer.dataProvider()
         attr_map = {}
         for i, upd in enumerate(updates):
@@ -357,7 +357,7 @@ class FeatureHandlers:
 
     @command
     def delete_features(self, layer_id, fids=None, expression=None, **kwargs):
-        layer = self._get_vector_layer(layer_id)
+        layer = self._get_writable_vector_layer(layer_id)
         dp = layer.dataProvider()
 
         if fids is not None and expression:
@@ -477,7 +477,7 @@ class FeatureHandlers:
 
     @command
     def update_feature_geometry(self, layer_id, updates, **kwargs):
-        layer = self._get_vector_layer(layer_id)
+        layer = self._get_writable_vector_layer(layer_id)
         geom_map = {}
         warnings = []
         for i, upd in enumerate(updates):
@@ -552,7 +552,7 @@ class FeatureHandlers:
     @command
     def add_field(self, layer_id, field_name, field_type, length=None, precision=None, **kwargs):
         """Add a field to a vector layer."""
-        layer = self._get_vector_layer(layer_id)
+        layer = self._get_writable_vector_layer(layer_id)
 
         type_map = {
             "string": QVAR_STRING,
@@ -580,7 +580,7 @@ class FeatureHandlers:
     @command
     def delete_field(self, layer_id, field_name, **kwargs):
         """Delete a field from a vector layer."""
-        layer = self._get_vector_layer(layer_id)
+        layer = self._get_writable_vector_layer(layer_id)
         idx = layer.fields().indexOf(field_name)
         if idx < 0:
             raise CommandError(f"Field not found: {field_name}")
@@ -596,7 +596,7 @@ class FeatureHandlers:
     @command
     def rename_field(self, layer_id, old_name, new_name, **kwargs):
         """Rename a field in a vector layer."""
-        layer = self._get_vector_layer(layer_id)
+        layer = self._get_writable_vector_layer(layer_id)
         idx = layer.fields().indexOf(old_name)
         if idx < 0:
             raise CommandError(f"Field not found: {old_name}")
@@ -625,7 +625,7 @@ class FeatureHandlers:
         **kwargs,
     ):
         """Add (if missing) and populate a field from a QGIS expression, in-place."""
-        layer = self._get_vector_layer(layer_id)
+        layer = self._get_writable_vector_layer(layer_id)
         # Everything that can refuse the call runs before the schema changes:
         # a bad expression or an open session used to fail after the new
         # field had been added, leaving it behind empty.

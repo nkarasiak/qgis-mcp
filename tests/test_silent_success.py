@@ -27,6 +27,7 @@ def project(plugin_handlers, monkeypatch):
 def vector(plugin_handlers, project):
     layer = MagicMock()
     layer.type.return_value = plugin_handlers.base.LAYER_VECTOR
+    layer.readOnly.return_value = False
     project.mapLayer.return_value = layer
     return layer
 

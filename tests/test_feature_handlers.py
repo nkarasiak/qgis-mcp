@@ -72,6 +72,7 @@ def layer(plugin_handlers, features):
     """A vector layer returned for every layer id."""
     layer = MagicMock()
     layer.type.return_value = plugin_handlers.base.LAYER_VECTOR
+    layer.readOnly.return_value = False
     plugin_handlers.base.QgsProject.instance.return_value.mapLayer.return_value = layer
     return layer
 
@@ -809,3 +810,38 @@ def test_field_types_follow_the_qgsfield_constructor_of_the_running_qgis(
     finally:
         del core.Qgis.QGIS_VERSION_INT
         importlib.reload(compat)
+
+
+@pytest.mark.parametrize(
+    ("command", "params"),
+    [
+        ("add_features", {"features": [{"attributes": {}}]}),
+        ("update_features", {"updates": [{"fid": 1, "attributes": {"a": 1}}]}),
+        ("delete_features", {"fids": [1]}),
+        ("update_feature_geometry", {"updates": [{"fid": 1, "geometry_wkt": "POINT(0 0)"}]}),
+        ("add_field", {"field_name": "f", "field_type": "int"}),
+        ("delete_field", {"field_name": "f"}),
+        ("rename_field", {"old_name": "f", "new_name": "g"}),
+        ("field_calculator", {"field_name": "f", "expression": "1"}),
+    ],
+)
+def test_writes_refuse_a_layer_the_user_made_read_only(
+    server, layer, plugin_handlers, command, params
+):
+    """Without an edit session these went straight to the provider, past the read-only flag."""
+    layer.readOnly.return_value = True
+    layer.isEditable.return_value = False
+    layer.name.return_value = "roads"
+    with pytest.raises(plugin_handlers.base.CommandError, match="'roads' is read-only"):
+        getattr(server, command)(layer_id="lid", **params)
+    provider = layer.dataProvider.return_value
+    for write in (
+        "addFeatures",
+        "changeAttributeValues",
+        "deleteFeatures",
+        "changeGeometryValues",
+        "addAttributes",
+        "deleteAttributes",
+        "renameAttributes",
+    ):
+        getattr(provider, write).assert_not_called()
