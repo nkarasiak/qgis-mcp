@@ -845,3 +845,30 @@ def test_writes_refuse_a_layer_the_user_made_read_only(
         "renameAttributes",
     ):
         getattr(provider, write).assert_not_called()
+
+
+def test_identify_under_a_row_cap_bounds_the_total_across_layers(identify):
+    """limit is per layer: 50 layers at a cap of 100 returned 5000 rows."""
+    server, layer, _features = identify
+    layer.crs.return_value = Crs("EPSG:3857")
+    feats = []
+    for _ in range(3):
+        feat = MagicMock()
+        feat.geometry.return_value.isEmpty.return_value = False
+        feats.append(feat)
+    layer.getFeatures.return_value = feats
+    server._read_caps = (4, None)
+
+    result = server.identify_features([1.0, 2.0], layer_ids=["a", "b", "c"], limit=3)
+
+    assert [r["count"] for r in result["results"]] == [3, 1]
+    assert sum(r["count"] for r in result["results"]) == 4
+    assert result["truncated"] is True and "QGIS_MCP_MAX_ROWS" in result["note"]
+
+
+def test_identify_without_a_cap_keeps_its_per_layer_limit(identify):
+    server, layer, _features = identify
+    layer.crs.return_value = Crs("EPSG:3857")
+    result = server.identify_features([1.0, 2.0], layer_ids=["a", "b"], limit=3)
+    assert [r["count"] for r in result["results"]] == [1, 1]
+    assert "truncated" not in result

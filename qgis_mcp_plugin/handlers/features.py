@@ -917,9 +917,16 @@ class FeatureHandlers:
         prefilter = QgsRectangle(x - tolerance, y - tolerance, x + tolerance, y + tolerance)
         results = []
         skipped = []
+        # limit is per layer. Under QGIS_MCP_MAX_ROWS the cap bounds the whole
+        # answer instead, or 50 layers at a cap of 100 returned 5000 rows.
+        remaining = getattr(self, "_read_caps", (None, None))[0]
+        capped = False
         for layer in targets:
             if layer is None or layer.type() != LAYER_VECTOR:
                 continue
+            if remaining is not None and remaining <= 0:
+                capped = True
+                break
             # The point and tolerance are in ref_crs; the features are in the
             # layer's. Comparing them raw answered "nothing here" whenever the
             # two differ, so search in layer CRS and compare in ref_crs.
@@ -930,14 +937,22 @@ class FeatureHandlers:
                 if reproject:
                     to_layer = QgsCoordinateTransform(ref_crs, layer.crs(), project)
                     layer_rect = to_layer.transformBoundingBox(prefilter)
+                layer_limit = limit if remaining is None else min(limit, remaining)
                 feats, truncated = self._identify_in_layer(
-                    layer, layer_rect, to_project if reproject else None, pt_geom, tolerance, limit
+                    layer,
+                    layer_rect,
+                    to_project if reproject else None,
+                    pt_geom,
+                    tolerance,
+                    layer_limit,
                 )
             except QgsCsException:
                 # The point lies outside what the layer's CRS can express; one
                 # such layer used to abort the whole call.
                 skipped.append({"layer_id": layer.id(), "reason": "point not transformable"})
                 continue
+            if remaining is not None:
+                remaining -= len(feats)
             if feats:
                 results.append(
                     {
@@ -949,6 +964,9 @@ class FeatureHandlers:
                     }
                 )
         response = {"point": [x, y], "crs": ref_crs.authid(), "results": results}
+        if capped:
+            response["truncated"] = True
+            response["note"] = "QGIS_MCP_MAX_ROWS caps the rows across all layers; layers left out"
         if skipped:
             response["skipped_layers"] = skipped
         return response
