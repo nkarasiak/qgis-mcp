@@ -332,6 +332,14 @@ def test_non_interactive_never_deletes_a_real_plugin_directory(tmp_path):
     assert not target.exists()
 
 
+@pytest.fixture(autouse=True)
+def _recovery_dir(tmp_path_factory, monkeypatch):
+    """Keep copies of replaced CLI entries out of the real home directory."""
+    folder = tmp_path_factory.mktemp("recovery")
+    monkeypatch.setattr(install, "_recovery_dir", lambda: folder)
+    return folder
+
+
 class _FakeCli:
     """Stands in for `claude mcp ...`: add refuses an existing name, like the real one."""
 
@@ -402,6 +410,57 @@ def test_the_printed_entry_masks_its_environment_values(monkeypatch, capsys):
     install._cli_register("claude", [], ["uvx", "x"])
     out = capsys.readouterr().out
     assert "QGIS_MCP_TOKEN=***" in out and "s3cret" not in out
+
+
+def test_a_failed_replacement_keeps_a_private_copy_of_the_entry(monkeypatch, capsys, _recovery_dir):
+    """Masking the printed entry lost a token that existed only in it."""
+    cli = _FakeCli(existing="old-command", add_works=False, env="QGIS_MCP_TOKEN=s3cret")
+    monkeypatch.setattr(install.subprocess, "run", cli)
+    install._cli_register("/usr/bin/claude", [], ["uvx", "x"])
+    (copy,) = _recovery_dir.iterdir()
+    assert copy.name.startswith("claude-qgis-entry-")
+    assert "QGIS_MCP_TOKEN=s3cret" in copy.read_text(encoding="utf-8")
+    if sys.platform != "win32":
+        assert stat.S_IMODE(copy.stat().st_mode) == 0o600
+    out = capsys.readouterr().out
+    assert str(copy) in out and "s3cret" not in out
+
+
+def test_a_successful_replacement_leaves_no_copy(monkeypatch, _recovery_dir):
+    cli = _FakeCli(existing="old", env="QGIS_MCP_TOKEN=s3cret")
+    monkeypatch.setattr(install.subprocess, "run", cli)
+    assert install._cli_register("claude", [], ["uvx", "x"]).returncode == 0
+    assert cli.entry == "new"
+    assert not list(_recovery_dir.iterdir())
+
+
+def test_the_entry_is_not_removed_when_no_copy_can_be_saved(monkeypatch, capsys):
+    cli = _FakeCli(existing="old")
+    monkeypatch.setattr(install.subprocess, "run", cli)
+
+    def cannot_save(cli_name, entry):
+        raise PermissionError("read-only home")
+
+    monkeypatch.setattr(install, "_save_entry_copy", cannot_save)
+    assert install._cli_register("claude", [], ["uvx", "x"]).returncode == 1
+    assert cli.calls == ["add", "get"] and cli.entry == "old"
+    assert "Left the existing qgis entry in place" in capsys.readouterr().out
+
+
+def test_a_failed_remove_drops_the_copy_and_does_not_retry(monkeypatch, capsys, _recovery_dir):
+    cli = _FakeCli(existing="old")
+
+    def remove_fails(argv, **kwargs):
+        if argv[2] == "remove":
+            cli.calls.append("remove")
+            return __import__("subprocess").CompletedProcess(argv, 1, "", "error: locked")
+        return cli(argv, **kwargs)
+
+    monkeypatch.setattr(install.subprocess, "run", remove_fails)
+    assert install._cli_register("claude", [], ["uvx", "x"]).returncode == 1
+    assert cli.calls == ["add", "get", "remove"] and cli.entry == "old"
+    assert not list(_recovery_dir.iterdir())
+    assert "was removed" not in capsys.readouterr().out
 
 
 @pytest.mark.parametrize(

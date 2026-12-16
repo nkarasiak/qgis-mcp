@@ -474,9 +474,14 @@ def _cli_register(cli_bin: str, scope: list, add_args: list) -> subprocess.Compl
     first; removing it unconditionally lost it whenever the add then failed.
     The add is tried first. Only when it failed because qgis is already there
     does it go to remove-then-add: any other failure (bad arguments, a broken
-    CLI) would fail again after the remove and lose a working entry. If that
-    second add fails too, the entry that was there is printed so it can be put
-    back, with its environment values masked since they can hold the token.
+    CLI) would fail again after the remove and lose a working entry.
+
+    Before the remove, the entry is saved, values included, to a file only the
+    user can read (`_save_entry_copy`); if it cannot be saved, nothing is
+    removed. If the second add fails too, the entry is printed with its
+    environment values masked, since they can hold the token, next to the path
+    of that copy, so a value that existed only in the entry is not lost. The
+    copy is deleted once the new entry is in place.
     """
 
     def run(*args):
@@ -490,12 +495,52 @@ def _cli_register(cli_bin: str, scope: list, add_args: list) -> subprocess.Compl
     previous = run("get", "qgis")
     if previous.returncode != 0:
         return result
-    run("remove", *scope, "qgis")
+    entry = previous.stdout.strip()
+    copy = None
+    if entry:
+        try:
+            copy = _save_entry_copy(Path(cli_bin).stem, entry)
+        except OSError as exc:
+            print(f"  Left the existing qgis entry in place: could not save a copy of it ({exc}).")
+            return result
+    removed = run("remove", *scope, "qgis")
+    if removed.returncode != 0:
+        _discard(copy)
+        return result
     result = run("add", *scope, "qgis", "--", *add_args)
-    if result.returncode != 0 and previous.stdout.strip():
+    if result.returncode == 0:
+        _discard(copy)
+    elif entry:
         print("  The previous qgis entry was removed and the new one failed. It was:")
-        print("    " + _mask_env_values(previous.stdout.strip()).replace("\n", "\n    "))
+        print("    " + _mask_env_values(entry).replace("\n", "\n    "))
+        print(f"  Its full text, values included, is saved in {copy} (readable only by you).")
     return result
+
+
+def _recovery_dir() -> Path:
+    return _home() / ".local" / "share" / "qgis-mcp"
+
+
+def _save_entry_copy(cli_name: str, entry: str) -> Path:
+    """Save a CLI's qgis entry, values included, to a new file only the user can read."""
+    folder = _recovery_dir()
+    folder.mkdir(parents=True, exist_ok=True)
+    stamp = datetime.now().strftime("%Y%m%d%H%M%S")
+    fd, name = tempfile.mkstemp(dir=folder, prefix=f"{cli_name}-qgis-entry-{stamp}-", suffix=".txt")
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as f:
+            f.write(entry + "\n")
+    except BaseException:
+        with contextlib.suppress(OSError):
+            os.remove(name)
+        raise
+    return Path(name)
+
+
+def _discard(path: Path | None) -> None:
+    if path is not None:
+        with contextlib.suppress(OSError):
+            path.unlink()
 
 
 def _mask_env_values(text: str) -> str:
