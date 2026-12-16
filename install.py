@@ -494,7 +494,7 @@ def _cli_register(cli_bin: str, scope: list, add_args: list) -> subprocess.Compl
 
 def _mask_env_values(text: str) -> str:
     """Hide the values of NAME=value pairs, which can be tokens or API keys."""
-    return re.sub(r"\b([A-Z][A-Z0-9_]*)=\S+", r"\1=***", text)
+    return re.sub(r"\b([A-Za-z_][A-Za-z0-9_]*)=[^\n]+", r"\1=***", text)
 
 
 def configure_client(client_name: str, remote: bool) -> None:

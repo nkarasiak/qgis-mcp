@@ -385,6 +385,19 @@ def test_the_printed_entry_masks_its_environment_values(monkeypatch, capsys):
     assert "QGIS_MCP_TOKEN=***" in out and "s3cret" not in out
 
 
+@pytest.mark.parametrize(
+    "line, secret",
+    [
+        ("AUTH_HEADER=Bearer secret-token", "secret-token"),
+        ("api_key=k3y", "k3y"),
+        ("_TOKEN=t0k", "t0k"),
+    ],
+)
+def test_masking_covers_lowercase_names_and_values_with_spaces(line, secret):
+    masked = install._mask_env_values(f"Environment:\n    {line}\nType: stdio")
+    assert secret not in masked and "=***" in masked and "Type: stdio" in masked
+
+
 @pytest.mark.skipif(sys.platform == "win32", reason="POSIX modes")
 def test_write_json_never_leaves_the_config_readable_by_others(tmp_path, monkeypatch):
     path = tmp_path / "config.json"
