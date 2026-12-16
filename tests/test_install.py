@@ -434,6 +434,21 @@ def test_a_successful_replacement_leaves_no_copy(monkeypatch, _recovery_dir):
     assert not list(_recovery_dir.iterdir())
 
 
+def test_a_copy_that_cannot_be_deleted_is_reported(monkeypatch, capsys, _recovery_dir):
+    """The delete error was suppressed, so a copy holding the token stayed without notice."""
+    cli = _FakeCli(existing="old", env="QGIS_MCP_TOKEN=s3cret")
+    monkeypatch.setattr(install.subprocess, "run", cli)
+
+    def locked(self, missing_ok=False):
+        raise PermissionError("file in use")
+
+    monkeypatch.setattr(install.Path, "unlink", locked)
+    assert install._cli_register("claude", [], ["uvx", "x"]).returncode == 0
+    (copy,) = _recovery_dir.iterdir()
+    out = capsys.readouterr().out
+    assert f"Could not delete {copy}" in out and "s3cret" not in out
+
+
 def test_the_entry_is_not_removed_when_no_copy_can_be_saved(monkeypatch, capsys):
     cli = _FakeCli(existing="old")
     monkeypatch.setattr(install.subprocess, "run", cli)

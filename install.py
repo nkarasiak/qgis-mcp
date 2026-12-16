@@ -538,9 +538,15 @@ def _save_entry_copy(cli_name: str, entry: str) -> Path:
 
 
 def _discard(path: Path | None) -> None:
-    if path is not None:
-        with contextlib.suppress(OSError):
-            path.unlink()
+    """Delete a saved entry copy; if that fails, say where it is, since it holds the values."""
+    if path is None:
+        return
+    try:
+        path.unlink(missing_ok=True)
+    except OSError as exc:
+        print(
+            f"  Could not delete {path}, a copy of the previous qgis entry ({exc}). Delete it yourself."
+        )
 
 
 def _mask_env_values(text: str) -> str:
