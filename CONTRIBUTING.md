@@ -72,6 +72,7 @@ This project connects [QGIS](https://qgis.org/) to [Claude AI](https://claude.ai
 
 - Use [GitHub Issues](https://github.com/nkarasiak/qgis-mcp/issues).
 - Include OS, QGIS version, and error logs where relevant.
+- What is planned for the next versions, and when: [ROADMAP.md](ROADMAP.md).
 
 ## Contributors
 
