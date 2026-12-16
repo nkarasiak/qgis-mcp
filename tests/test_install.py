@@ -57,6 +57,25 @@ def test_write_json_leaves_original_when_serialization_fails(tmp_path):
         raise AssertionError("expected TypeError on unserializable value")
 
     assert json.loads(path.read_text(encoding="utf-8")) == {"old": True}
+    assert list(tmp_path.iterdir()) == [path], "temp file left behind"
+
+
+def test_write_json_stages_under_a_name_of_its_own(tmp_path, monkeypatch):
+    """The QGIS configurator writes the same configs: one fixed staging name let
+    each writer remove or rename into place the other's half-written file."""
+    path = tmp_path / "mcp.json"
+    staged = []
+    real_replace = install.os.replace
+
+    def replace(src, dst):
+        staged.append(Path(src).name)
+        return real_replace(src, dst)
+
+    monkeypatch.setattr(install.os, "replace", replace)
+    install._write_json(path, {"a": 1})
+    install._write_json(path, {"b": 2})
+    assert len(set(staged)) == 2 and "mcp.json.tmp" not in staged
+    assert json.loads(path.read_text(encoding="utf-8")) == {"b": 2}
 
 
 def test_configure_client_merges_into_existing_config(tmp_path, monkeypatch):
@@ -415,3 +434,5 @@ def test_write_json_never_leaves_the_config_readable_by_others(tmp_path, monkeyp
     install._write_json(path, {"env": {"API_KEY": "k"}})
     assert modes == [0o600]
     assert json.loads(path.read_text()) == {"env": {"API_KEY": "k"}}
+    # Another writer's staging file at the old fixed name is not touched.
+    assert stale.read_text() == "left over"

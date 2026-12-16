@@ -52,6 +52,8 @@ def test_the_temp_file_is_private_while_it_holds_the_config(configurator, tmp_pa
     configurator.write_json_atomic(path, {"env": {"API_KEY": "k"}})
     assert modes == [0o600]
     assert json.loads(path.read_text()) == {"env": {"API_KEY": "k"}}
+    # install.py's staging file at the old fixed name is not touched.
+    assert stale.read_text() == "left over"
 
 
 @pytest.mark.skipif(sys.platform == "win32", reason="symlinks need privileges")
@@ -84,7 +86,7 @@ def test_a_failed_write_leaves_the_config_and_no_temp_file(configurator, tmp_pat
     with pytest.raises(TypeError):
         configurator.write_json_atomic(path, {"bad": object()})
     assert json.loads(path.read_text()) == {"keep": True}
-    assert not os.path.exists(f"{path}.tmp")
+    assert sorted(p.name for p in tmp_path.iterdir()) == ["mcp.json"], "temp file left behind"
 
 
 def test_a_config_with_a_bom_is_read(configurator, tmp_path):
