@@ -534,10 +534,12 @@ class QgisMCPServer(
             return True
 
         self._in_dispatch = True
+        started = time.monotonic()
         try:
             response = self.execute_command(request)
         finally:
             self._in_dispatch = False
+            self._pause_auth_deadline(time.monotonic() - started)
 
         if response.get("message") == AUTH_FAILED_MESSAGE:
             failures = self._auth_failures.get(client_sock, 0) + 1
@@ -586,6 +588,18 @@ class QgisMCPServer(
         )
         self._notify_clients_changed()
 
+    def _pause_auth_deadline(self, busy):
+        """Give unauthenticated clients back the time spent on someone else's command.
+
+        Their frames cannot be read while a command runs, so that time must not
+        count against AUTH_DEADLINE: a client that connected during a long
+        processing run would otherwise be dropped with its request unread, and
+        its MCP server would report a command that never ran as possibly run.
+        """
+        for client_sock in self._connected_at:
+            if client_sock not in self._authenticated:
+                self._connected_at[client_sock] += busy
+
     def _drop_unauthenticated(self):
         """Disconnect clients that have had no command accepted within AUTH_DEADLINE."""
         now = time.monotonic()
@@ -631,8 +645,6 @@ class QgisMCPServer(
                         break
                     self._admit(client_sock, address)
 
-            self._drop_unauthenticated()
-
             # Process each connected client
             for client_sock in list(self.clients):
                 try:
@@ -651,6 +663,9 @@ class QgisMCPServer(
                     self._disconnect_client(client_sock, f"Client not reading: {e!s}", MSG_WARNING)
                 except Exception as e:
                     self._disconnect_client(client_sock, f"Error with client: {e!s}", MSG_WARNING)
+
+            # After the reads, so a frame waiting in the socket is taken first.
+            self._drop_unauthenticated()
 
         except Exception as e:
             QgsMessageLog.logMessage(f"Server error: {e!s}", self.LOG_TAG, MSG_CRITICAL)

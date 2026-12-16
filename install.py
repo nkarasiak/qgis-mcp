@@ -16,12 +16,14 @@ Usage:
 from __future__ import annotations
 
 import argparse
+import contextlib
 import json
 import os
 import re
 import shutil
 import subprocess
 import sys
+import tempfile
 from datetime import datetime
 from pathlib import Path
 
@@ -446,12 +448,23 @@ def _write_json(path: Path, data: dict) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     # Serialize into a sibling temp file first: an open(path, "w") truncates the
     # existing config before json.dumps runs, so a failure there loses it.
-    tmp = path.with_suffix(path.suffix + ".tmp")
-    tmp.write_text(json.dumps(data, indent=2) + "\n", encoding="utf-8")
-    if path.exists():
-        # Keep a 0600 config 0600: these files can hold API keys in "env".
-        shutil.copymode(path, tmp)
-    os.replace(tmp, path)
+    # mkstemp: a name of this write's own, so a concurrent writer of the same
+    # config (the QGIS configurator) never has its staging file replaced or
+    # removed under it, and created 0600, not with the umask's 0644, so the
+    # full config (API keys in "env" included) is never readable by others
+    # before copymode below.
+    fd, tmp = tempfile.mkstemp(dir=path.parent, prefix=path.name + ".", suffix=".tmp")
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as f:
+            f.write(json.dumps(data, indent=2) + "\n")
+        if path.exists():
+            # Keep a 0600 config 0600: these files can hold API keys in "env".
+            shutil.copymode(path, tmp)
+        os.replace(tmp, path)
+    except BaseException:
+        with contextlib.suppress(OSError):
+            os.remove(tmp)
+        raise
 
 
 def _cli_register(cli_bin: str, scope: list, add_args: list) -> subprocess.CompletedProcess:
@@ -459,8 +472,11 @@ def _cli_register(cli_bin: str, scope: list, add_args: list) -> subprocess.Compl
 
     `mcp add` refuses a name that exists, so an existing entry has to be removed
     first; removing it unconditionally lost it whenever the add then failed.
-    The add is tried first, and only a failure leads to remove-then-add. If that
-    second add fails too, the entry that was there is printed so it can be put back.
+    The add is tried first. Only when it failed because qgis is already there
+    does it go to remove-then-add: any other failure (bad arguments, a broken
+    CLI) would fail again after the remove and lose a working entry. If that
+    second add fails too, the entry that was there is printed so it can be put
+    back, with its environment values masked since they can hold the token.
     """
 
     def run(*args):
@@ -469,13 +485,22 @@ def _cli_register(cli_bin: str, scope: list, add_args: list) -> subprocess.Compl
     result = run("add", *scope, "qgis", "--", *add_args)
     if result.returncode == 0:
         return result
+    if "exist" not in f"{result.stdout}{result.stderr}".lower():
+        return result
     previous = run("get", "qgis")
+    if previous.returncode != 0:
+        return result
     run("remove", *scope, "qgis")
     result = run("add", *scope, "qgis", "--", *add_args)
-    if result.returncode != 0 and previous.returncode == 0 and previous.stdout.strip():
+    if result.returncode != 0 and previous.stdout.strip():
         print("  The previous qgis entry was removed and the new one failed. It was:")
-        print("    " + previous.stdout.strip().replace("\n", "\n    "))
+        print("    " + _mask_env_values(previous.stdout.strip()).replace("\n", "\n    "))
     return result
+
+
+def _mask_env_values(text: str) -> str:
+    """Hide the values of NAME=value pairs, which can be tokens or API keys."""
+    return re.sub(r"\b([A-Za-z_][A-Za-z0-9_]*)=[^\n]+", r"\1=***", text)
 
 
 def configure_client(client_name: str, remote: bool) -> None:

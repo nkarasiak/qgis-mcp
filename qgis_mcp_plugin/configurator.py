@@ -9,6 +9,7 @@ import json
 import os
 import shutil
 import sys
+import tempfile
 from pathlib import Path
 
 from qgis.core import QgsApplication, QgsMessageLog, QgsSettings
@@ -47,9 +48,13 @@ def write_json_atomic(path, data):
     never overwritten, so the untouched copy survives any number of Applies.
     """
     path = Path(path).resolve()
-    tmp = path.with_name(path.name + ".tmp")
+    # mkstemp: a name of this write's own, so a concurrent writer of the same
+    # config (install.py) never has its staging file replaced or removed under
+    # it, and created 0600 rather than with the umask's 0644, so the full config
+    # is never readable by others before copymode gives it the original's mode.
+    fd, tmp = tempfile.mkstemp(dir=str(path.parent), prefix=path.name + ".", suffix=".tmp")
     try:
-        with open(tmp, "w", encoding="utf-8") as f:
+        with os.fdopen(fd, "w", encoding="utf-8") as f:
             json.dump(data, f, indent=2)
             f.write("\n")
         if path.exists():

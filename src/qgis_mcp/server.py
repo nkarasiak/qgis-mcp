@@ -3740,10 +3740,12 @@ def http_token(environ) -> str | None:
 
 
 class BearerTokenMiddleware:
-    """ASGI middleware: refuse every HTTP request without ``Authorization: Bearer <token>``.
+    """ASGI middleware: refuse every connection without ``Authorization: Bearer <token>``.
 
-    Lifespan and other non-HTTP scopes pass through, so the session manager the
-    MCP app starts in its lifespan still runs. The compare is constant-time.
+    Only the lifespan scope passes unchecked, so the session manager the MCP app
+    starts in its lifespan still runs. HTTP and websocket connections both need
+    the token: a websocket route added later must not be reachable without it.
+    The compare is constant-time.
     """
 
     def __init__(self, app, token: str):
@@ -3751,12 +3753,16 @@ class BearerTokenMiddleware:
         self._expected = f"Bearer {token}".encode()
 
     async def __call__(self, scope, receive, send):
-        if scope["type"] != "http":
+        if scope["type"] == "lifespan":
             await self.app(scope, receive, send)
             return
         given = dict(scope.get("headers") or []).get(b"authorization", b"")
         if secrets.compare_digest(given, self._expected):
             await self.app(scope, receive, send)
+            return
+        if scope["type"] == "websocket":
+            # 1008 (policy violation), sent before accept: the handshake fails.
+            await send({"type": "websocket.close", "code": 1008})
             return
         body = b'{"error": "unauthorized"}'
         await send(

@@ -3,8 +3,12 @@
 import argparse
 import ast
 import json
+import os
+import stat
 import sys
 from pathlib import Path
+
+import pytest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
@@ -53,6 +57,25 @@ def test_write_json_leaves_original_when_serialization_fails(tmp_path):
         raise AssertionError("expected TypeError on unserializable value")
 
     assert json.loads(path.read_text(encoding="utf-8")) == {"old": True}
+    assert list(tmp_path.iterdir()) == [path], "temp file left behind"
+
+
+def test_write_json_stages_under_a_name_of_its_own(tmp_path, monkeypatch):
+    """The QGIS configurator writes the same configs: one fixed staging name let
+    each writer remove or rename into place the other's half-written file."""
+    path = tmp_path / "mcp.json"
+    staged = []
+    real_replace = install.os.replace
+
+    def replace(src, dst):
+        staged.append(Path(src).name)
+        return real_replace(src, dst)
+
+    monkeypatch.setattr(install.os, "replace", replace)
+    install._write_json(path, {"a": 1})
+    install._write_json(path, {"b": 2})
+    assert len(set(staged)) == 2 and "mcp.json.tmp" not in staged
+    assert json.loads(path.read_text(encoding="utf-8")) == {"b": 2}
 
 
 def test_configure_client_merges_into_existing_config(tmp_path, monkeypatch):
@@ -312,26 +335,30 @@ def test_non_interactive_never_deletes_a_real_plugin_directory(tmp_path):
 class _FakeCli:
     """Stands in for `claude mcp ...`: add refuses an existing name, like the real one."""
 
-    def __init__(self, existing=None, add_works=True):
+    def __init__(self, existing=None, add_works=True, env=""):
         self.entry = existing
         self.add_works = add_works
+        self.env = env
         self.calls = []
 
     def __call__(self, argv, **kwargs):
         verb = argv[2]
         self.calls.append(verb)
-        ok, out = True, ""
+        ok, out, err = True, "", ""
         if verb == "add":
             ok = self.entry is None and self.add_works
             if ok:
                 self.entry = "new"
+            elif self.entry is not None:
+                err = "MCP server qgis already exists in user config"
+            else:
+                err = "error: invalid argument"
         elif verb == "remove":
             self.entry = None
         elif verb == "get":
-            ok, out = self.entry is not None, f"qgis:\n  command: {self.entry}"
-        return __import__("subprocess").CompletedProcess(
-            argv, 0 if ok else 1, out, "" if ok else "err"
-        )
+            ok = self.entry is not None
+            out = f"qgis:\n  command: {self.entry}\n  Environment:\n    {self.env}"
+        return __import__("subprocess").CompletedProcess(argv, 0 if ok else 1, out, err)
 
 
 def test_a_cli_entry_is_only_removed_when_adding_alone_failed(monkeypatch):
@@ -351,3 +378,61 @@ def test_a_failed_replacement_prints_the_entry_it_removed(monkeypatch, capsys):
     monkeypatch.setattr(install.subprocess, "run", cli)
     assert install._cli_register("codex", [], ["uvx", "x"]).returncode == 1
     assert "old-command" in capsys.readouterr().out
+
+
+def test_an_add_that_fails_for_another_reason_keeps_the_existing_entry(monkeypatch):
+    """Bad arguments failed the add, and the remove-then-retry deleted a working entry."""
+    cli = _FakeCli(existing="old")
+    monkeypatch.setattr(install.subprocess, "run", cli)
+
+    def bad_args(argv, **kwargs):
+        if argv[2] == "add":
+            cli.calls.append("add")
+            return __import__("subprocess").CompletedProcess(argv, 1, "", "error: unknown option")
+        return cli(argv, **kwargs)
+
+    monkeypatch.setattr(install.subprocess, "run", bad_args)
+    assert install._cli_register("claude", [], ["uvx", "x"]).returncode == 1
+    assert cli.calls == ["add"] and cli.entry == "old"
+
+
+def test_the_printed_entry_masks_its_environment_values(monkeypatch, capsys):
+    cli = _FakeCli(existing="old-command", add_works=False, env="QGIS_MCP_TOKEN=s3cret")
+    monkeypatch.setattr(install.subprocess, "run", cli)
+    install._cli_register("claude", [], ["uvx", "x"])
+    out = capsys.readouterr().out
+    assert "QGIS_MCP_TOKEN=***" in out and "s3cret" not in out
+
+
+@pytest.mark.parametrize(
+    "line, secret",
+    [
+        ("AUTH_HEADER=Bearer secret-token", "secret-token"),
+        ("api_key=k3y", "k3y"),
+        ("_TOKEN=t0k", "t0k"),
+    ],
+)
+def test_masking_covers_lowercase_names_and_values_with_spaces(line, secret):
+    masked = install._mask_env_values(f"Environment:\n    {line}\nType: stdio")
+    assert secret not in masked and "=***" in masked and "Type: stdio" in masked
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="POSIX modes")
+def test_write_json_never_leaves_the_config_readable_by_others(tmp_path, monkeypatch):
+    path = tmp_path / "config.json"
+    stale = tmp_path / "config.json.tmp"
+    stale.write_text("left over")
+    stale.chmod(0o644)
+    modes = []
+    real_fdopen = install.os.fdopen
+
+    def fdopen(fd, *args, **kwargs):
+        modes.append(stat.S_IMODE(os.fstat(fd).st_mode))
+        return real_fdopen(fd, *args, **kwargs)
+
+    monkeypatch.setattr(install.os, "fdopen", fdopen)
+    install._write_json(path, {"env": {"API_KEY": "k"}})
+    assert modes == [0o600]
+    assert json.loads(path.read_text()) == {"env": {"API_KEY": "k"}}
+    # Another writer's staging file at the old fixed name is not touched.
+    assert stale.read_text() == "left over"
