@@ -474,9 +474,14 @@ def _cli_register(cli_bin: str, scope: list, add_args: list) -> subprocess.Compl
     first; removing it unconditionally lost it whenever the add then failed.
     The add is tried first. Only when it failed because qgis is already there
     does it go to remove-then-add: any other failure (bad arguments, a broken
-    CLI) would fail again after the remove and lose a working entry. If that
-    second add fails too, the entry that was there is printed so it can be put
-    back, with its environment values masked since they can hold the token.
+    CLI) would fail again after the remove and lose a working entry.
+
+    Before the remove, the entry is saved, values included, to a new file
+    (`_save_entry_copy`): mode 0600 on POSIX; on Windows, whatever access the
+    folder's ACL grants. If it cannot be saved, nothing is removed. If the second add fails too, the entry is printed with its
+    environment values masked, since they can hold the token, next to the path
+    of that copy, so a value that existed only in the entry is not lost. The
+    copy is deleted once the new entry is in place.
     """
 
     def run(*args):
@@ -490,12 +495,70 @@ def _cli_register(cli_bin: str, scope: list, add_args: list) -> subprocess.Compl
     previous = run("get", "qgis")
     if previous.returncode != 0:
         return result
-    run("remove", *scope, "qgis")
+    entry = previous.stdout.strip()
+    copy = None
+    if entry:
+        try:
+            copy = _save_entry_copy(Path(cli_bin).stem, entry)
+        except OSError as exc:
+            print(f"  Left the existing qgis entry in place: could not save a copy of it ({exc}).")
+            return result
+    removed = run("remove", *scope, "qgis")
+    if removed.returncode != 0:
+        _discard(copy)
+        return result
     result = run("add", *scope, "qgis", "--", *add_args)
-    if result.returncode != 0 and previous.stdout.strip():
+    if result.returncode == 0:
+        _discard(copy)
+    elif entry:
         print("  The previous qgis entry was removed and the new one failed. It was:")
-        print("    " + _mask_env_values(previous.stdout.strip()).replace("\n", "\n    "))
+        print("    " + _mask_env_values(entry).replace("\n", "\n    "))
+        print(f"  Its full text, values included, is saved in {copy}{_privacy_note()}.")
     return result
+
+
+def _recovery_dir() -> Path:
+    return _home() / ".local" / "share" / "qgis-mcp"
+
+
+def _save_entry_copy(cli_name: str, entry: str) -> Path:
+    """Save a CLI's qgis entry, values included, to a new file.
+
+    mkstemp creates it 0600. Windows has no mode bits: who can read it there is
+    set by the folder's ACL, which under the user profile is normally private,
+    but nothing here checks that, so the messages do not claim it.
+    """
+    folder = _recovery_dir()
+    folder.mkdir(parents=True, exist_ok=True)
+    stamp = datetime.now().strftime("%Y%m%d%H%M%S")
+    fd, name = tempfile.mkstemp(dir=folder, prefix=f"{cli_name}-qgis-entry-{stamp}-", suffix=".txt")
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as f:
+            f.write(entry + "\n")
+    except BaseException:
+        with contextlib.suppress(OSError):
+            os.remove(name)
+        raise
+    return Path(name)
+
+
+def _privacy_note() -> str:
+    """What can honestly be said about who can read a saved copy."""
+    if sys.platform == "win32":
+        return " (with the folder's permissions; delete it once you no longer need it)"
+    return " (readable only by you)"
+
+
+def _discard(path: Path | None) -> None:
+    """Delete a saved entry copy; if that fails, say where it is, since it holds the values."""
+    if path is None:
+        return
+    try:
+        path.unlink(missing_ok=True)
+    except OSError as exc:
+        print(
+            f"  Could not delete {path}, a copy of the previous qgis entry ({exc}). Delete it yourself."
+        )
 
 
 def _mask_env_values(text: str) -> str:
