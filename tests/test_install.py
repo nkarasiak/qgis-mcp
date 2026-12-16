@@ -426,6 +426,21 @@ def test_a_failed_replacement_keeps_a_private_copy_of_the_entry(monkeypatch, cap
     assert str(copy) in out and "s3cret" not in out
 
 
+@pytest.mark.parametrize(
+    "platform, claim", [("linux", "readable only by you"), ("win32", "folder's permissions")]
+)
+def test_the_privacy_claim_matches_the_platform(monkeypatch, capsys, platform, claim):
+    """Windows has no 0600: who can read the copy is up to the folder's ACL."""
+    monkeypatch.setattr(install.sys, "platform", platform)
+    cli = _FakeCli(existing="old-command", add_works=False, env="QGIS_MCP_TOKEN=s3cret")
+    monkeypatch.setattr(install.subprocess, "run", cli)
+    install._cli_register("claude", [], ["uvx", "x"])
+    out = capsys.readouterr().out
+    assert claim in out
+    if platform == "win32":
+        assert "readable only by you" not in out
+
+
 def test_a_successful_replacement_leaves_no_copy(monkeypatch, _recovery_dir):
     cli = _FakeCli(existing="old", env="QGIS_MCP_TOKEN=s3cret")
     monkeypatch.setattr(install.subprocess, "run", cli)
