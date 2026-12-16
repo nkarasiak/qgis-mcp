@@ -16,12 +16,14 @@ Usage:
 from __future__ import annotations
 
 import argparse
+import contextlib
 import json
 import os
 import re
 import shutil
 import subprocess
 import sys
+import tempfile
 from datetime import datetime
 from pathlib import Path
 
@@ -446,19 +448,23 @@ def _write_json(path: Path, data: dict) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     # Serialize into a sibling temp file first: an open(path, "w") truncates the
     # existing config before json.dumps runs, so a failure there loses it.
-    tmp = path.with_suffix(path.suffix + ".tmp")
-    # Created 0600, not with the umask's 0644, so the full config (API keys in
-    # "env" included) is never readable by others before copymode below. A
-    # leftover from an interrupted run is removed: reopening it keeps its mode.
-    if tmp.exists():
-        tmp.unlink()
-    fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
-    with os.fdopen(fd, "w", encoding="utf-8") as f:
-        f.write(json.dumps(data, indent=2) + "\n")
-    if path.exists():
-        # Keep a 0600 config 0600: these files can hold API keys in "env".
-        shutil.copymode(path, tmp)
-    os.replace(tmp, path)
+    # mkstemp: a name of this write's own, so a concurrent writer of the same
+    # config (the QGIS configurator) never has its staging file replaced or
+    # removed under it, and created 0600, not with the umask's 0644, so the
+    # full config (API keys in "env" included) is never readable by others
+    # before copymode below.
+    fd, tmp = tempfile.mkstemp(dir=path.parent, prefix=path.name + ".", suffix=".tmp")
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as f:
+            f.write(json.dumps(data, indent=2) + "\n")
+        if path.exists():
+            # Keep a 0600 config 0600: these files can hold API keys in "env".
+            shutil.copymode(path, tmp)
+        os.replace(tmp, path)
+    except BaseException:
+        with contextlib.suppress(OSError):
+            os.remove(tmp)
+        raise
 
 
 def _cli_register(cli_bin: str, scope: list, add_args: list) -> subprocess.CompletedProcess:
