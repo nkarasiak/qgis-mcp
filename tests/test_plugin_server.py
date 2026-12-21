@@ -391,6 +391,38 @@ def test_a_server_full_of_authenticated_clients_turns_the_newcomer_away(listenin
     assert _read_frame(clients[0])["status"] == "success", "no accepted client was evicted"
 
 
+def test_clients_that_hung_up_do_not_cost_a_newcomer_its_slot(listening):
+    """New connections are taken before the reads that notice a hang-up.
+
+    The slots of the clients just gone still counted, so a newcomer with its
+    command waiting was evicted and told that QGIS may have run it.
+    """
+    server, connect, _clock = listening
+    half = server.MAX_CLIENTS // 2
+    clients = [connect() for _ in range(half + 1)]
+    _tick(server, 1)
+    for client in clients:
+        client.sendall(_frame({"type": "ping"}))
+    _tick(server)
+    for client in clients:
+        assert _read_frame(client)["status"] == "success"
+
+    stays, *leaving = clients
+    for client in leaving:
+        client.close()
+    newcomers = [connect() for _ in range(half)]
+    for client in newcomers:
+        client.sendall(_frame({"type": "ping"}))
+    _tick(server)
+
+    for client in newcomers:
+        assert _read_frame(client)["status"] == "success"
+    stays.sendall(_frame({"type": "ping"}))
+    _tick(server)
+    assert _read_frame(stays)["status"] == "success"
+    assert len(server.clients) == half + 1
+
+
 def test_a_request_of_exactly_the_maximum_size_is_read(server, server_module):
     """The buffer check counted the 4-byte header against the message limit."""
     size = server_module.MAX_MESSAGE_SIZE

@@ -32,7 +32,8 @@ category=Plugins
 icon=icons/icon.png
 experimental=False
 deprecated=False
-changelog=0.16.3 : A client connecting during another client's long command is no longer dropped (#76).
+changelog=0.16.3 : Clients are no longer dropped when they connect during another client's long
+    command (#76), or just as several others disconnect.
     The installer keeps a working CLI entry when replacing it fails, and saves a copy first
     (#76, #77). Client configs are written with private permissions from the start (#76).
     0.16.2 : Hardening: credential redaction (get_setting, layer sources, message log), an

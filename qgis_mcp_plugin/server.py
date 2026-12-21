@@ -557,6 +557,23 @@ class QgisMCPServer(
         self._send_response(client_sock, response)
         return True
 
+    def _drop_closed_clients(self):
+        """Free the slots of clients that hung up since the last tick.
+
+        New connections are taken before the reads that notice a hang-up, so a
+        slot can still be held by a client that is gone. The peek leaves the
+        data of a client that is still there for the read loop.
+        """
+        for client_sock in list(self.clients):
+            try:
+                gone = not client_sock.recv(1, socket.MSG_PEEK)
+            except (BlockingIOError, InterruptedError):
+                gone = False
+            except OSError:
+                gone = True
+            if gone:
+                self._disconnect_client(client_sock)
+
     def _admit(self, client_sock, address):
         """Take a new connection, making room when every slot is taken.
 
@@ -565,6 +582,8 @@ class QgisMCPServer(
         accepted, so peers without the token cannot hold every slot. With all
         slots held by accepted clients, the newcomer is the one turned away.
         """
+        if len(self.clients) >= self.MAX_CLIENTS:
+            self._drop_closed_clients()
         if len(self.clients) >= self.MAX_CLIENTS:
             idle = [c for c in self.clients if c not in self._authenticated]
             if not idle:
