@@ -20,7 +20,7 @@ about=Socket server plugin that exposes QGIS operations to LLMs through the
     - Non-blocking TCP socket server with length-prefixed framing
     - Toolbar button with port configuration dropdown
 
-version=0.16.2
+version=0.16.3
 author=Nicolas Karasiak
 email=nicart@gmail.com
 tags=mcp,ai,claude,llm,automation,socket,remote
@@ -32,7 +32,10 @@ category=Plugins
 icon=icons/icon.png
 experimental=False
 deprecated=False
-changelog=0.16.2 : Hardening: credential redaction (get_setting, layer sources, message log), an
+changelog=0.16.3 : A client connecting during another client's long command is no longer dropped (#76).
+    The installer keeps a working CLI entry when replacing it fails, and saves a copy first
+    (#76, #77). Client configs are written with private permissions from the start (#76).
+    0.16.2 : Hardening: credential redaction (get_setting, layer sources, message log), an
     optional token for the HTTP transport, image-size and client-slot limits, no
     duplicate writes after a dropped connection, safer checkpoints and installer.
     0.16.1 : render_map no longer waits out its timeout on a canvas never drawn (#72);
