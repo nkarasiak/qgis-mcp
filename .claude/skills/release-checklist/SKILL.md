@@ -20,6 +20,8 @@ The QGIS plugin repository rejects uploads if the version already exists, so alw
 
 **Release work lands on `dev` and is tagged there, but `uvx git+...` installs the server from the default branch `main`.** Before tagging a release, fast-forward `dev` → `main` (`git merge --ff-only origin/dev`) so the published server code matches the plugin - bumping only the version string on `main` makes `diagnose` falsely report `ok` while the new tools are missing (see issue #10).
 
+**Keep the milestones current** - they are the roadmap (`ROADMAP.md` only explains them). Every planned version has a milestone named after its tag (`v0.16.3`) with a due date; attach each issue or PR planned for it (`gh api -X PATCH repos/nkarasiak/qgis-mcp/issues/<n> -F milestone=<number>`). After tagging, move anything still open to the next milestone, then close this one (`gh api -X PATCH repos/nkarasiak/qgis-mcp/milestones/<number> -f state=closed`), and create the next version's milestone if it does not exist yet. A release whose due date has to move gets its `due_on` updated rather than left in the past.
+
 ## Writing the GitHub release notes
 
 `.github/workflows/release.yml` passes no `body` to `softprops/action-gh-release`,
