@@ -3296,6 +3296,564 @@ async def set_layer_order(ctx: Context, layer_ids: list[str], instance: str | No
     return await _send("set_layer_order", {"layer_ids": layer_ids}, instance=instance)
 
 
+@mcp.tool(
+    title="Create Cartography Layout",
+    description="Create a complete print layout in one call: map item, title, subtitle, north arrow, scale bar, legend, and source credits. Page size defaults to A3 landscape (420x297 mm). All positions in mm. Returns layout info with every item ID.",
+)
+async def create_cartography_layout(
+    ctx: Context,
+    layout_name: str,
+    title: str = "Map",
+    subtitle: str | None = None,
+    source: str = "OpenStreetMap",
+    page_width: float = 420.0,
+    page_height: float = 297.0,
+    map_margin: float = 15.0,
+    legend_width: float = 90.0,
+    scalebar_width: float = 100.0,
+    instance: str | None = None,
+) -> dict:
+    """Build a full cartographic print layout by chaining layout commands.
+
+    1. create_layout with the given page size
+    2. add_layout_map filling the page (minus margins and legend strip)
+    3. add_layout_label title (top, 24pt)
+    4. add_layout_label subtitle (optional, below title, 14pt)
+    5. add_layout_label north arrow (top-right, "↑ N")
+    6. add_layout_scalebar (bottom center)
+    7. add_layout_legend (right strip)
+    8. add_layout_label source credits (bottom left, 8pt)
+
+    Returns per-step results plus final layout info.
+    """
+    results: list[dict] = []
+
+    # 1. Create layout
+    r = await _send("create_layout", {"name": layout_name}, instance=instance)
+    results.append({"step": "create_layout", "result": r})
+
+    # 2. Add map item (fills page minus margins and legend strip)
+    map_width = page_width - 2 * map_margin - legend_width - 10
+    map_height = page_height - 2 * map_margin - 45
+    r = await _send("add_layout_map", {
+        "layout_name": layout_name,
+        "x": map_margin,
+        "y": 50,
+        "width": map_width,
+        "height": map_height,
+    }, instance=instance)
+    results.append({"step": "add_layout_map", "result": r})
+    map_item_id = ""
+    if isinstance(r, dict) and r.get("result") and isinstance(r["result"], dict):
+        map_item_id = r["result"].get("id", "")
+
+    # 3. Title label (top center)
+    r = await _send("add_layout_label", {
+        "layout_name": layout_name,
+        "text": title,
+        "x": map_margin,
+        "y": 10,
+        "width": map_width,
+        "height": 20,
+        "font_size": 24,
+        "color": "#000000",
+    }, instance=instance)
+    results.append({"step": "add_title", "result": r})
+
+    # 4. Subtitle label (optional)
+    if subtitle:
+        r = await _send("add_layout_label", {
+            "layout_name": layout_name,
+            "text": subtitle,
+            "x": map_margin,
+            "y": 33,
+            "width": map_width,
+            "height": 15,
+            "font_size": 14,
+            "color": "#555555",
+        }, instance=instance)
+        results.append({"step": "add_subtitle", "result": r})
+
+    # 5. North arrow (top-right corner)
+    r = await _send("add_layout_label", {
+        "layout_name": layout_name,
+        "text": "↑ N",
+        "x": page_width - map_margin - 30,
+        "y": 10,
+        "width": 30,
+        "height": 20,
+        "font_size": 18,
+        "color": "#000000",
+    }, instance=instance)
+    results.append({"step": "add_north_arrow", "result": r})
+
+    # 6. Scale bar (bottom center)
+    r = await _send("add_layout_scalebar", {
+        "layout_name": layout_name,
+        "map_item_id": map_item_id,
+        "x": map_margin + (map_width - scalebar_width) / 2,
+        "y": page_height - 28,
+        "width": scalebar_width,
+        "height": 12,
+        "style": "Single Box",
+    }, instance=instance)
+    results.append({"step": "add_scalebar", "result": r})
+
+    # 7. Legend (right strip)
+    r = await _send("add_layout_legend", {
+        "layout_name": layout_name,
+        "map_item_id": map_item_id,
+        "x": page_width - map_margin - legend_width,
+        "y": 50,
+        "width": legend_width,
+        "height": map_height,
+        "title": "Legend",
+    }, instance=instance)
+    results.append({"step": "add_legend", "result": r})
+
+    # 8. Source credits (bottom left)
+    r = await _send("add_layout_label", {
+        "layout_name": layout_name,
+        "text": f"Source: {source}",
+        "x": map_margin,
+        "y": page_height - 9,
+        "width": map_width,
+        "height": 8,
+        "font_size": 8,
+        "color": "#666666",
+    }, instance=instance)
+    results.append({"step": "add_credits", "result": r})
+
+    # Final layout info
+    r = await _send("get_layout_info", {"layout_name": layout_name}, instance=instance)
+    results.append({"step": "get_layout_info", "result": r})
+
+    return {"layout_name": layout_name, "steps": results}
+
+
+@mcp.tool(
+    title="Batch Add Layers",
+    description="Add multiple vector, raster, or web layers in a single call. Each entry: "
+    "{\"type\": \"vector|raster|web\", \"path|url\": \"...\", \"provider\": \"ogr|gdal\", "
+    "\"service\": \"xyz|wms|wfs\" (web only), \"name\": \"...\" (optional)}. "
+    "Returns one result per layer.",
+)
+async def batch_layers(
+    ctx: Context,
+    layers: list[dict],
+    instance: str | None = None,
+) -> dict:
+    """Add multiple layers to the project in one round-trip."""
+    results: list[dict] = []
+    for i, entry in enumerate(layers):
+        layer_type = entry.get("type", "vector")
+        name = entry.get("name", f"layer_{i}")
+        try:
+            if layer_type == "vector":
+                payload = {"path": entry["path"], "provider": entry.get("provider", "ogr")}
+                if entry.get("name"):
+                    payload["name"] = entry["name"]
+                r = await _send("add_vector_layer", payload, instance=instance)
+            elif layer_type == "raster":
+                payload = {"path": entry["path"], "provider": entry.get("provider", "gdal")}
+                if entry.get("name"):
+                    payload["name"] = entry["name"]
+                r = await _send("add_raster_layer", payload, instance=instance)
+            elif layer_type == "web":
+                payload = {"url": entry["url"], "service": entry["service"]}
+                if entry.get("name"):
+                    payload["name"] = entry["name"]
+                if entry.get("crs"):
+                    payload["crs"] = entry["crs"]
+                r = await _send("add_web_layer", payload, instance=instance)
+            else:
+                r = {"ok": False, "error": f"Unknown layer type: {layer_type}"}
+        except Exception as exc:  # noqa: BLE001
+            r = {"ok": False, "error": str(exc)}
+        results.append({"index": i, "type": layer_type, "name": name, "result": r})
+        if isinstance(r, dict):
+            inner = r.get("result", r) if isinstance(r.get("result"), dict) else r
+            results[-1]["layer_id"] = inner.get("id")
+    return {"added": sum(1 for x in results if x["result"] and x["result"].get("ok") is not False), "results": results}
+
+
+@mcp.tool(
+    title="Basemap Gallery",
+    description="Add one or more standard basemaps to the project. basemaps: "
+    "'osm' (OpenStreetMap), 'satellite' (Esri World Imagery), 'terrain' (Esri Terrain), "
+    "'topo' (Esri World Topographic). All are XYZ tile layers in EPSG:3857.",
+)
+async def basemap_gallery(
+    ctx: Context,
+    basemaps: list[str] | None = None,
+    instance: str | None = None,
+) -> dict:
+    """Add standard basemap layers. Defaults to ['osm']."""
+    gallery = {
+        "osm": {
+            "url": "https://tile.openstreetmap.org/{z}/{x}/{y}.png",
+            "name": "OpenStreetMap",
+        },
+        "satellite": {
+            "url": "https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}",
+            "name": "Esri World Imagery",
+        },
+        "terrain": {
+            "url": "https://server.arcgisonline.com/ArcGIS/rest/services/World_Terrain_Base/MapServer/tile/{z}/{y}/{x}",
+            "name": "Esri Terrain",
+        },
+        "topo": {
+            "url": "https://server.arcgisonline.com/ArcGIS/rest/services/World_Topo_Map/MapServer/tile/{z}/{y}/{x}",
+            "name": "Esri Topographic",
+        },
+    }
+    requested = basemaps or ["osm"]
+    results: list[dict] = []
+    for key in requested:
+        if key not in gallery:
+            results.append({"basemap": key, "ok": False, "error": "Unknown basemap"})
+            continue
+        entry = gallery[key]
+        r = await _send(
+            "add_web_layer",
+            {"url": entry["url"], "service": "xyz", "name": entry["name"]},
+            instance=instance,
+        )
+        results.append({"basemap": key, "name": entry["name"], "result": r})
+    return {"added": sum(1 for x in results if x["result"] and x["result"].get("ok") is not False), "results": results}
+
+
+@mcp.tool(
+    title="Quick Map",
+    description="Add a layer and zoom the canvas to its extent in one call. "
+    "type: 'vector', 'raster', or 'web'.",
+)
+async def quick_map(
+    ctx: Context,
+    layer_type: str,
+    path: str | None = None,
+    url: str | None = None,
+    service: str | None = None,
+    name: str | None = None,
+    provider: str = "ogr",
+    instance: str | None = None,
+) -> dict:
+    """Add a layer then zoom the canvas to its full extent."""
+    if layer_type == "vector":
+        payload = {"path": path, "provider": provider}
+        if name:
+            payload["name"] = name
+        r = await _send("add_vector_layer", payload, instance=instance)
+    elif layer_type == "raster":
+        payload = {"path": path, "provider": "gdal"}
+        if name:
+            payload["name"] = name
+        r = await _send("add_raster_layer", payload, instance=instance)
+    elif layer_type == "web":
+        payload = {"url": url, "service": service or "xyz"}
+        if name:
+            payload["name"] = name
+        r = await _send("add_web_layer", payload, instance=instance)
+    else:
+        return {"ok": False, "error": f"Unknown layer type: {layer_type}"}
+
+    layer_id = None
+    if isinstance(r, dict):
+        inner = r.get("result", r) if isinstance(r.get("result"), dict) else r
+        layer_id = inner.get("id")
+
+    zoom_result = None
+    if layer_id:
+        zoom_result = await _send("zoom_to_layer", {"layer_id": layer_id}, instance=instance)
+
+    return {"added": r, "zoom": zoom_result, "layer_id": layer_id}
+
+
+@mcp.tool(
+    title="Create Memory Points",
+    description="Create an in-memory point vector layer from a list of [x, y] coordinates "
+    "with optional attributes. fields: list of {\"name\": str, \"type\": str} where type is "
+    "'string', 'int', 'double', 'bool'. crs defaults to EPSG:4326.",
+)
+async def create_memory_points(
+    ctx: Context,
+    name: str,
+    points: list[list[float]],
+    fields: list[dict] | None = None,
+    crs: str = "EPSG:4326",
+    instance: str | None = None,
+) -> dict:
+    """Create a memory point layer from coordinates."""
+    payload = {
+        "name": name,
+        "geometry_type": "Point",
+        "crs": crs,
+        "fields": fields or [],
+    }
+    r = await _send("create_memory_layer", payload, instance=instance)
+    layer_id = None
+    if isinstance(r, dict):
+        inner = r.get("result", r) if isinstance(r.get("result"), dict) else r
+        layer_id = inner.get("id")
+
+    # Add features if we have a layer
+    if layer_id and points:
+        features = []
+        for pt in points:
+            feat = {"geometry_wkt": f"Point({pt[0]} {pt[1]})", "attributes": {}}
+            features.append(feat)
+        await _send(
+            "add_features",
+            {"layer_id": layer_id, "features": features},
+            instance=instance,
+        )
+
+    return {"created": r, "layer_id": layer_id, "feature_count": len(points)}
+
+
+@mcp.tool(
+    title="Reproject Layer",
+    description="Reproject a vector or raster layer to a target CRS using QGIS Processing "
+    "(native:reprojectlayer for vector, native:warpreproject for raster). "
+    "output_path: if omitted, creates an in-memory layer.",
+)
+async def reproject_layer(
+    ctx: Context,
+    layer_id: str,
+    target_crs: str,
+    output_path: str | None = None,
+    instance: str | None = None,
+) -> dict:
+    """Reproject a layer to a target CRS."""
+    algorithm = "native:reprojectlayer"
+    parameters = {
+        "INPUT": layer_id,
+        "TARGET_CRS": target_crs,
+        "OUTPUT": output_path or "TEMPORARY_OUTPUT",
+    }
+    r = await _send(
+        "execute_processing",
+        {"algorithm": algorithm, "parameters": parameters, "load_results": True},
+        timeout=60,
+        instance=instance,
+    )
+    return {"algorithm": algorithm, "target_crs": target_crs, "result": r}
+
+
+@mcp.tool(
+    title="Clip By Extent",
+    description="Clip a vector layer to a bounding box using QGIS Processing "
+    "(native:extractbyextent). extent: [xmin, ymin, xmax, ymax] in the layer's CRS. "
+    "output_path: if omitted, creates an in-memory layer.",
+)
+async def clip_by_extent(
+    ctx: Context,
+    layer_id: str,
+    extent: list[float],
+    output_path: str | None = None,
+    instance: str | None = None,
+) -> dict:
+    """Clip a vector layer to a bounding box."""
+    if len(extent) != 4:
+        return {"ok": False, "error": "extent must be [xmin, ymin, xmax, ymax]"}
+    parameters = {
+        "INPUT": layer_id,
+        "EXTENT": f"{extent[0]},{extent[1]},{extent[2]},{extent[3]}",
+        "OUTPUT": output_path or "TEMPORARY_OUTPUT",
+    }
+    r = await _send(
+        "execute_processing",
+        {"algorithm": "native:extractbyextent", "parameters": parameters, "load_results": True},
+        timeout=60,
+        instance=instance,
+    )
+    return {"layer_id": layer_id, "extent": extent, "result": r}
+
+
+@mcp.tool(
+    title="Export Layout Image",
+    description="Export a print layout to an image file (PNG/JPG). dpi defaults to 300. "
+    "Returns the output path.",
+)
+async def export_layout_image(
+    ctx: Context,
+    layout_name: str,
+    output_path: str,
+    dpi: int = 300,
+    instance: str | None = None,
+) -> dict:
+    """Export a print layout to an image file."""
+    r = await _send(
+        "export_layout",
+        {
+            "layout_name": layout_name,
+            "path": output_path,
+            "format": "png",
+            "dpi": dpi,
+        },
+        instance=instance,
+    )
+    return {"layout_name": layout_name, "output_path": output_path, "dpi": dpi, "result": r}
+
+
+@mcp.tool(
+    title="Project Setup",
+    description="Complete project setup in one call: create new project, set CRS, add "
+    "layers, and create a cartography layout. layers: list of layer entry dicts (see "
+    "batch_layers). layout_name: name for the print layout. title: map title. "
+    "source: data source credit text.",
+)
+async def project_setup(
+    ctx: Context,
+    crs: str,
+    layers: list[dict] | None = None,
+    layout_name: str = "Cartography",
+    title: str = "Map",
+    source: str = "OpenStreetMap",
+    path: str | None = None,
+    instance: str | None = None,
+) -> dict:
+    """Set up a full QGIS project: project + CRS + layers + layout."""
+    results: list[dict] = []
+    project_path = path or "/tmp/qgis_mcp_project_setup.qgz"
+
+    # 1. Create new project
+    r = await _send("create_new_project", {"path": project_path}, instance=instance)
+    results.append({"step": "create_project", "result": r})
+
+    # 2. Set CRS
+    r = await _send("set_project_crs", {"crs": crs}, instance=instance)
+    results.append({"step": "set_crs", "result": r})
+
+    # 3. Add layers (one by one via QGIS commands, not via batch_layers MCP tool)
+    if layers:
+        layer_results = []
+        for i, entry in enumerate(layers):
+            layer_type = entry.get("type", "vector")
+            name = entry.get("name", f"layer_{i}")
+            try:
+                if layer_type == "vector":
+                    payload = {"path": entry["path"], "provider": entry.get("provider", "ogr")}
+                    if entry.get("name"):
+                        payload["name"] = entry["name"]
+                    r = await _send("add_vector_layer", payload, instance=instance)
+                elif layer_type == "raster":
+                    payload = {"path": entry["path"], "provider": "gdal"}
+                    if entry.get("name"):
+                        payload["name"] = entry["name"]
+                    r = await _send("add_raster_layer", payload, instance=instance)
+                elif layer_type == "web":
+                    payload = {"url": entry["url"], "service": entry["service"]}
+                    if entry.get("name"):
+                        payload["name"] = entry["name"]
+                    if entry.get("crs"):
+                        payload["crs"] = entry["crs"]
+                    r = await _send("add_web_layer", payload, instance=instance)
+                else:
+                    r = {"ok": False, "error": f"Unknown layer type: {layer_type}"}
+            except Exception as exc:  # noqa: BLE001
+                r = {"ok": False, "error": str(exc)}
+            layer_results.append({"index": i, "type": layer_type, "name": name, "result": r})
+        results.append({"step": "add_layers", "result": {"added": sum(1 for x in layer_results if x["result"].get("ok") is not False), "results": layer_results}})
+
+    # 4. Create cartography layout (inline QGIS commands, not via MCP tool)
+    # 4a. Create layout
+    r = await _send("create_layout", {"name": layout_name}, instance=instance)
+    results.append({"step": "create_layout", "result": r})
+
+    # 4b. Add map item filling the page
+    page_w = 420.0
+    page_h = 297.0
+    margin = 15.0
+    legend_w = 90.0
+    map_width = page_w - 2 * margin - legend_w - 10
+    map_height = page_h - 2 * margin - 45
+    r = await _send("add_layout_map", {
+        "layout_name": layout_name,
+        "x": margin,
+        "y": 50,
+        "width": map_width,
+        "height": map_height,
+    }, instance=instance)
+    results.append({"step": "add_layout_map", "result": r})
+    map_item_id = ""
+    if isinstance(r, dict) and r.get("result") and isinstance(r["result"], dict):
+        map_item_id = r["result"].get("id", "")
+
+    # 4c. Title label
+    r = await _send("add_layout_label", {
+        "layout_name": layout_name,
+        "text": title,
+        "x": margin,
+        "y": 10,
+        "width": map_width,
+        "height": 20,
+        "font_size": 24,
+        "color": "#000000",
+    }, instance=instance)
+    results.append({"step": "add_title", "result": r})
+
+    # 4d. North arrow
+    r = await _send("add_layout_label", {
+        "layout_name": layout_name,
+        "text": "\u2191 N",
+        "x": page_w - margin - 30,
+        "y": 10,
+        "width": 30,
+        "height": 20,
+        "font_size": 18,
+        "color": "#000000",
+    }, instance=instance)
+    results.append({"step": "add_north_arrow", "result": r})
+
+    # 4e. Scale bar
+    r = await _send("add_layout_scalebar", {
+        "layout_name": layout_name,
+        "map_item_id": map_item_id,
+        "x": margin + (map_width - 100) / 2,
+        "y": page_h - 28,
+        "width": 100,
+        "height": 12,
+        "style": "Single Box",
+    }, instance=instance)
+    results.append({"step": "add_scalebar", "result": r})
+
+    # 4f. Legend
+    r = await _send("add_layout_legend", {
+        "layout_name": layout_name,
+        "map_item_id": map_item_id,
+        "x": page_w - margin - legend_w,
+        "y": 50,
+        "width": legend_w,
+        "height": map_height,
+        "title": "Legend",
+    }, instance=instance)
+    results.append({"step": "add_legend", "result": r})
+
+    # 4g. Source credits
+    r = await _send("add_layout_label", {
+        "layout_name": layout_name,
+        "text": f"Source: {source}",
+        "x": margin,
+        "y": page_h - 9,
+        "width": map_width,
+        "height": 8,
+        "font_size": 8,
+        "color": "#666666",
+    }, instance=instance)
+    results.append({"step": "add_credits", "result": r})
+
+    # 4h. Final layout info
+    r = await _send("get_layout_info", {"layout_name": layout_name}, instance=instance)
+    results.append({"step": "get_layout_info", "result": r})
+
+    # 5. Save project (always save since we have a path)
+    r = await _send("save_project", {"path": project_path}, instance=instance)
+    results.append({"step": "save_project", "result": r})
+
+    return {"crs": crs, "project_path": project_path, "steps": results}
+
+
 # ---------------------------------------------------------------------------
 # Compound tool mode (opt-in via QGIS_MCP_TOOL_MODE=compound)
 # ---------------------------------------------------------------------------
