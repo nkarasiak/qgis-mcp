@@ -13,11 +13,13 @@ def qgis(plugin_handlers, monkeypatch):
     class Qgis:
         loop_level = 0
         modal = None
+        frozen = False
         starts = 0
 
         def plugin(self, window_visible):
             iface = MagicMock()
             iface.mainWindow.return_value.isVisible.return_value = window_visible
+            iface.mapCanvas.return_value.isFrozen.side_effect = lambda: self.frozen
             plugin = module.QgisMCPPlugin(iface)
             plugin.action = MagicMock()
 
@@ -54,16 +56,29 @@ def test_autostart_waits_for_the_main_event_loop(qgis):
     timer.stop.assert_called_once_with()
 
 
-def test_a_dialog_of_the_launch_is_not_the_main_event_loop(qgis):
-    """The unavailable layers dialog runs its own loop in the middle of the load."""
+@pytest.mark.parametrize("loop_level", [1, 2])
+def test_event_loops_of_the_project_load_are_not_the_main_one(qgis, loop_level):
+    """Waiting for a WMS server runs one without a dialog, and dialogs can nest."""
+    plugin = qgis.plugin(window_visible=False)
+    plugin._autostart()
+    qgis.loop_level, qgis.frozen = loop_level, True
+    plugin._start_once_launched()
+    assert qgis.starts == 0
+
+    qgis.loop_level, qgis.frozen = 1, False
+    plugin._start_once_launched()
+    assert qgis.starts == 1
+
+
+def test_autostart_waits_for_an_open_dialog(qgis):
+    """Another plugin can open one before QGIS loads the project."""
     plugin = qgis.plugin(window_visible=False)
     plugin._autostart()
     qgis.loop_level, qgis.modal = 1, MagicMock()
     plugin._start_once_launched()
     assert qgis.starts == 0
 
-    # A dialog on top of the main loop does not hold the server back.
-    qgis.loop_level = 2
+    qgis.modal = None
     plugin._start_once_launched()
     assert qgis.starts == 1
 

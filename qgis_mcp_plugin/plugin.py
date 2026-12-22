@@ -293,19 +293,19 @@ class QgisMCPPlugin:
             self._stop_waiting_for_launch()
             self._start_server()
 
-    @staticmethod
-    def _launch_finished():
+    def _launch_finished(self):
         """Whether QGIS's main event loop runs, which it enters last.
 
         iface.initializationCompleted comes too early: QGIS opens the project
         its settings name in response to that same signal, after this plugin's
-        slot. Timers fire during that load, but with no event loop entered, or
-        only that of a dialog the load opened (unavailable layers, credentials).
+        slot. Timers fire during that load too, and it can run event loops of
+        its own (a dialog, the wait for a WMS server). QGIS keeps the canvas
+        frozen from its start to its end, which tells those from the main loop.
+        A dialog may also open before the load, so an open one means waiting.
         """
-        loops = QThread.currentThread().loopLevel()
-        if QApplication.activeModalWidget() is not None:
-            loops -= 1
-        return loops > 0
+        if self.iface.mapCanvas().isFrozen() or QApplication.activeModalWidget() is not None:
+            return False
+        return QThread.currentThread().loopLevel() > 0
 
     def _stop_waiting_for_launch(self):
         if self._launch_timer is not None:
