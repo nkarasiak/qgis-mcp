@@ -12,12 +12,12 @@ description: Reference for all qgis-mcp MCP tools, resources, and prompts (names
 | `list_qgis_instances` | List QGIS Instances | readOnly | Configured QGIS instances (name, host, port) + current reachability |
 | `get_qgis_info` | Get QGIS Info | readOnly | QGIS version, profile, plugins |
 | `get_project_info` | Get Project Info | readOnly | Project metadata, CRS, layers |
-| `load_project` | Load Project | destructive | Load a .qgs/.qgz file (replaces the open project) |
-| `create_new_project` | Create New Project | destructive | Create and save new project (replaces the open project) |
+| `load_project` | Load Project | destructive | Load a .qgs/.qgz file (replaces the open project; elicitation) |
+| `create_new_project` | Create New Project | destructive | Create and save new project (replaces the open project; elicitation) |
 | `save_project` | Save Project | idempotent | Save project to current or new path |
 | `create_checkpoint` | Create Checkpoint | - | Snapshot the whole project (memory layer features included) to a temp .qgz; lists layers with uncommitted edits, which it does not hold |
 | `list_checkpoints` | List Checkpoints | readOnly | Checkpoints: id, name, created, layer_count |
-| `restore_checkpoint` | Restore Checkpoint | destructive | Put the project back as it was at a checkpoint; keeps the file name, rewinds the session journal |
+| `restore_checkpoint` | Restore Checkpoint | destructive | Put the project back as it was at a checkpoint; keeps the file name, rewinds the session journal (elicitation) |
 | `export_session` | Export Session Script | - | The session's mutating commands as a Python script replaying them from the QGIS console (layer ids remapped); `path` writes it, `clear` restarts the journal |
 | `get_layers` | Get Layers | readOnly | List layers with pagination (limit/offset) |
 | `add_vector_layer` | Add Vector Layer | - | Add vector layer (shapefile, GeoJSON, etc.) |
@@ -30,7 +30,7 @@ description: Reference for all qgis-mcp MCP tools, resources, and prompts (names
 | `get_layer_features` | Get Layer Features | readOnly | Flat features with _fid, expression filter, limit/offset, geometry |
 | `get_field_statistics` | Get Field Statistics | readOnly | Aggregate stats for a field (count, mean, min, max, etc.) |
 | `add_features` | Add Features | destructive | Add features to a vector layer; WKT in the layer CRS or optional `crs`; wrong geometry type refused, invalid/2D-on-Z geometry in `warnings` |
-| `update_features` | Update Features | destructive | Update feature attributes by fid |
+| `update_features` | Update Features | destructive | Update feature attributes by fid (elicitation) |
 | `delete_features` | Delete Features | destructive | Delete features by fids or expression (elicitation) |
 | `select_features` | Select Features | idempotent | Select features by expression or fids |
 | `get_selection` | Get Selection | readOnly | Get selected feature IDs and count |
@@ -75,7 +75,7 @@ description: Reference for all qgis-mcp MCP tools, resources, and prompts (names
 | `zonal_statistics` | Zonal Statistics | - | Per-polygon raster stats (native:zonalstatisticsfb), memory or file out (60s) |
 | `sample_raster_values` | Sample Raster Values | readOnly | Sample pixel values at [x,y] points (raster CRS or optional `crs`), one/all bands; `outside_extent` per point tells nodata from off-raster |
 | `export_layer` | Export Layer | idempotent | Export vector/raster to disk; target_crs reproject, filter_expression subset (60s) |
-| `field_calculator` | Field Calculator | - | Add+populate field from QGIS expression, in-place |
+| `field_calculator` | Field Calculator | destructive | Add+populate field from QGIS expression, in-place (elicitation) |
 | `get_unique_values` | Get Unique Values | readOnly | Distinct values of a field (limit, -1 for all) |
 | `spatial_join` | Spatial Join | - | Join attributes by location (native:joinattributesbylocation), memory or file out (60s) |
 | `get_layout_info` | Get Layout Info | readOnly | List items in a print layout (type, id, uuid, position, size) |
@@ -93,7 +93,7 @@ description: Reference for all qgis-mcp MCP tools, resources, and prompts (names
 | `duplicate_layer` | Duplicate Layer | - | Duplicate a layer (with style) under a new name |
 | `set_layer_order` | Set Layer Order | idempotent | Set explicit layer draw order (top to bottom) |
 | `set_raster_style` | Set Raster Style | - | Raster symbology: `singleband_pseudocolor` (ramp + classification/interpolation), `singleband_gray`, `multiband_color` (RGB), `hillshade`. min/max default to band statistics |
-| `update_feature_geometry` | Update Feature Geometry | destructive | Replace geometries by fid from WKT (layer CRS); undoable inside an edit session |
+| `update_feature_geometry` | Update Feature Geometry | destructive | Replace geometries by fid from WKT (layer CRS); undoable inside an edit session (elicitation) |
 | `start_editing` | Start Editing | - | Open an edit session; feature writes then go to the undoable buffer |
 | `commit_edits` | Commit Edits | - | Write the edit buffer to the data source and close the session |
 | `rollback_edits` | Rollback Edits | destructive | Discard every uncommitted change (elicitation) |
@@ -159,7 +159,7 @@ description: Reference for all qgis-mcp MCP tools, resources, and prompts (names
 ## MCP Protocol Features
 
 - **MCP Logging**: Long-running tools (`execute_processing`, `render_map`, `execute_code`) and notable operations (`load_project`, `reload_plugin`) send `ctx.info()` status messages to the client.
-- **Elicitation**: Destructive tools (`remove_layer`, `delete_features`, `set_setting`, `execute_code`, `rollback_edits`, `execute_connection_sql`, `import_layer_to_connection` when `overwrite`) ask for user confirmation via `ctx.elicit()`. Commands whose tool always elicits are in `BATCH_BLOCKED_COMMANDS` so `batch` cannot bypass the prompt. Fail-open: proceeds if the client doesn't support elicitation (tools are already gated by `ToolAnnotations(destructiveHint=True)`).
+- **Elicitation**: With `QGIS_MCP_AUTO_CONFIRM=0`, destructive tools (`remove_layer`, `delete_features`, `update_features`, `update_feature_geometry`, `field_calculator`, `delete_field`, `remove_layout`, `set_setting`, `execute_code`, `rollback_edits`, `load_project`, `create_new_project`, `restore_checkpoint`, `execute_connection_sql`, `import_layer_to_connection` when `overwrite`) ask for user confirmation via `ctx.elicit()`, showing what will run. `batch` cannot bypass the prompt: these commands are in `BATCH_BLOCKED_COMMANDS`, or in `BATCH_BLOCKED_WHEN_CONFIRMING` when batching them is fine without the setting. Fail-closed: the tool refuses if the client doesn't support elicitation or its prompt fails.
 - **Completions**: `layer_id` arguments support auto-completion from available layers.
 - **Tool Titles**: All 126 tools have human-readable `title=` for better display in Claude Desktop / Cursor.
 - **Tool Annotations**: `readOnly`, `destructive`, `idempotent` hints via `ToolAnnotations`.

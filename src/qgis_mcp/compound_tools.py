@@ -30,10 +30,15 @@ from qgis_mcp.helpers import (
     batch_timeout,
     code_failure_message,
     enrich_diagnose,
+    execute_code_prompt,
     feature_limit_error,
+    field_calculator_prompt,
     make_layer_response,
     make_project_response,
     make_render_response,
+    replace_project_prompt,
+    set_setting_prompt,
+    updates_prompt,
     with_optional,
 )
 
@@ -218,11 +223,18 @@ def register_compound_tools(mcp: FastMCP, _send, _confirm_destructive):  # noqa:
 
     async def project_load(ctx, kwargs):
         path = kwargs["path"]
+        if not await _confirm_destructive(ctx, replace_project_prompt(f"Load project {path}")):
+            return {"ok": False, "message": "Cancelled by user"}
         await ctx.info(f"Loading project: {path}")
         return make_project_response(await _send("load_project", {"path": path}))
 
     async def project_create(ctx, kwargs):
-        return make_project_response(await _send("create_new_project", {"path": kwargs["path"]}))
+        path = kwargs["path"]
+        if not await _confirm_destructive(
+            ctx, replace_project_prompt(f"Create new project {path}")
+        ):
+            return {"ok": False, "message": "Cancelled by user"}
+        return make_project_response(await _send("create_new_project", {"path": path}))
 
     async def project_save(ctx, kwargs):
         payload = {}
@@ -236,6 +248,16 @@ def register_compound_tools(mcp: FastMCP, _send, _confirm_destructive):  # noqa:
     async def project_create_checkpoint(ctx, kwargs):
         payload = {"name": kwargs["name"]} if kwargs.get("name") else {}
         return await _send("create_checkpoint", payload, timeout=TIMEOUT_LONG)
+
+    async def project_restore_checkpoint(ctx, kwargs):
+        checkpoint_id = kwargs["checkpoint_id"]
+        if not await _confirm_destructive(
+            ctx, replace_project_prompt(f"Restore checkpoint {checkpoint_id}")
+        ):
+            return {"ok": False, "message": "Cancelled by user"}
+        return await _send(
+            "restore_checkpoint", {"checkpoint_id": checkpoint_id}, timeout=TIMEOUT_LONG
+        )
 
     async def project_export_session(ctx, kwargs):
         payload = {}
@@ -253,9 +275,7 @@ def register_compound_tools(mcp: FastMCP, _send, _confirm_destructive):  # noqa:
         "set_crs": project_set_crs,
         "create_checkpoint": project_create_checkpoint,
         "list_checkpoints": lambda ctx, kwargs: _send("list_checkpoints"),
-        "restore_checkpoint": lambda ctx, kwargs: _send(
-            "restore_checkpoint", {"checkpoint_id": kwargs["checkpoint_id"]}, timeout=TIMEOUT_LONG
-        ),
+        "restore_checkpoint": project_restore_checkpoint,
         "export_session": project_export_session,
     }
 
@@ -499,6 +519,18 @@ def register_compound_tools(mcp: FastMCP, _send, _confirm_destructive):  # noqa:
             payload["expression"] = expression
         return await _send("delete_features", payload)
 
+    async def features_update(ctx, kwargs):
+        layer_id, updates = kwargs["layer_id"], kwargs["updates"]
+        if not await _confirm_destructive(ctx, updates_prompt("attributes", layer_id, updates)):
+            return {"ok": False, "message": "Cancelled by user"}
+        return await _send("update_features", {"layer_id": layer_id, "updates": updates})
+
+    async def features_update_geometry(ctx, kwargs):
+        layer_id, updates = kwargs["layer_id"], kwargs["updates"]
+        if not await _confirm_destructive(ctx, updates_prompt("geometry", layer_id, updates)):
+            return {"ok": False, "message": "Cancelled by user"}
+        return await _send("update_feature_geometry", {"layer_id": layer_id, "updates": updates})
+
     features_actions: dict[str, _Action] = {
         "get": features_get,
         "get_statistics": lambda ctx, kwargs: _send(
@@ -508,13 +540,8 @@ def register_compound_tools(mcp: FastMCP, _send, _confirm_destructive):  # noqa:
         "add": lambda ctx, kwargs: _send(
             "add_features", picked(kwargs, ("layer_id", "features"), ("crs",))
         ),
-        "update": lambda ctx, kwargs: _send(
-            "update_features", {"layer_id": kwargs["layer_id"], "updates": kwargs["updates"]}
-        ),
-        "update_geometry": lambda ctx, kwargs: _send(
-            "update_feature_geometry",
-            {"layer_id": kwargs["layer_id"], "updates": kwargs["updates"]},
-        ),
+        "update": features_update,
+        "update_geometry": features_update_geometry,
         "delete": features_delete,
     }
 
@@ -1168,13 +1195,12 @@ def register_compound_tools(mcp: FastMCP, _send, _confirm_destructive):  # noqa:
     # ------------------------------------------------------------------
 
     async def code_execute(ctx, kwargs):
-        if not await _confirm_destructive(
-            ctx, "Execute arbitrary PyQGIS code? This can modify your project and system."
-        ):
+        code = kwargs["code"]
+        if not await _confirm_destructive(ctx, execute_code_prompt(code)):
             return {"ok": False, "message": "Cancelled by user"}
         await ctx.info("Executing PyQGIS code...")
         await ctx.report_progress(0, 100)
-        payload = {"code": kwargs["code"]}
+        payload = {"code": code}
         socket_timeout = with_timeout(payload, kwargs)
         result = await _send("execute_code", payload, timeout=socket_timeout)
         await ctx.report_progress(100, 100)
@@ -1331,12 +1357,10 @@ def register_compound_tools(mcp: FastMCP, _send, _confirm_destructive):  # noqa:
     # ------------------------------------------------------------------
 
     async def settings_set(ctx, kwargs):
-        key = kwargs["key"]
-        if not await _confirm_destructive(
-            ctx, f"Set QGIS setting '{key}'? Incorrect settings can affect behavior."
-        ):
+        key, value = kwargs["key"], kwargs["value"]
+        if not await _confirm_destructive(ctx, set_setting_prompt(key, value)):
             return {"ok": False, "message": "Cancelled by user"}
-        return await _send("set_setting", {"key": key, "value": kwargs["value"]})
+        return await _send("set_setting", {"key": key, "value": value})
 
     settings_actions: dict[str, _Action] = {
         "get": lambda ctx, kwargs: _send("get_setting", {"key": kwargs["key"]}),
@@ -1533,6 +1557,24 @@ def register_compound_tools(mcp: FastMCP, _send, _confirm_destructive):  # noqa:
             return {"ok": False, "message": "Cancelled by user"}
         return await _send("delete_field", {"layer_id": layer_id, "field_name": field_name})
 
+    async def field_calculate(ctx, kwargs):
+        payload = {
+            "layer_id": kwargs["layer_id"],
+            "field_name": kwargs["field_name"],
+            "expression": kwargs["expression"],
+            "field_type": kwargs.get("field_type", "double"),
+            "length": kwargs.get("length", 0),
+            "precision": kwargs.get("precision", 0),
+        }
+        if not await _confirm_destructive(
+            ctx,
+            field_calculator_prompt(
+                payload["layer_id"], payload["field_name"], payload["expression"]
+            ),
+        ):
+            return {"ok": False, "message": "Cancelled by user"}
+        return await _send("field_calculator", payload)
+
     field_actions: dict[str, _Action] = {
         "add": field_add,
         "delete": field_delete,
@@ -1544,17 +1586,7 @@ def register_compound_tools(mcp: FastMCP, _send, _confirm_destructive):  # noqa:
                 "new_name": kwargs["new_name"],
             },
         ),
-        "calculate": lambda ctx, kwargs: _send(
-            "field_calculator",
-            {
-                "layer_id": kwargs["layer_id"],
-                "field_name": kwargs["field_name"],
-                "expression": kwargs["expression"],
-                "field_type": kwargs.get("field_type", "double"),
-                "length": kwargs.get("length", 0),
-                "precision": kwargs.get("precision", 0),
-            },
-        ),
+        "calculate": field_calculate,
         "unique_values": lambda ctx, kwargs: _send(
             "get_unique_values",
             with_optional(
@@ -1576,7 +1608,8 @@ def register_compound_tools(mcp: FastMCP, _send, _confirm_destructive):  # noqa:
             "- rename: layer_id (str), old_name (str), new_name (str)\n"
             "- calculate: layer_id (str), field_name (str), expression (str), "
             "field_type (str, default 'double'), length (int, default 0), "
-            "precision (int, default 0) - creates the field if missing, then populates it\n"
+            "precision (int, default 0) - creates the field if missing, then populates it, overwriting "
+            "existing values - destructive\n"
             "- unique_values: layer_id (str), field (str), limit (int, default 1000, -1 for all)"
             f"{_PARAMS_NOTE}"
         ),

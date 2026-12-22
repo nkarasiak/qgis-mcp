@@ -7,6 +7,7 @@ importable without the ``mcp`` package.
 """
 
 import json
+import os
 from typing import Any
 
 from mcp.types import Annotations, ImageContent, ResourceLink, TextContent
@@ -190,6 +191,79 @@ def batch_timeout(commands: list[dict]) -> float:
     return total
 
 
+# Commands whose tool asks for confirmation, but only with QGIS_MCP_AUTO_CONFIRM=0:
+# batching them stays allowed by default, unlike BATCH_BLOCKED_COMMANDS. Checked
+# here only, because the plugin does not know the MCP server's setting.
+BATCH_BLOCKED_WHEN_CONFIRMING = frozenset(
+    {
+        "update_features",
+        "update_feature_geometry",
+        "field_calculator",
+        "load_project",
+        "create_new_project",
+        "restore_checkpoint",
+    }
+)
+
+
+def confirmation_enabled() -> bool:
+    """Whether the operator asked for server-side prompts (QGIS_MCP_AUTO_CONFIRM=0).
+
+    Read per call so a long-lived server honors changes.
+    """
+    value = os.environ.get("QGIS_MCP_AUTO_CONFIRM", "").strip().lower()
+    return value in {"0", "false", "no", "off"}
+
+
+# How much of an updates list a prompt shows. Whatever is left out is counted in
+# the prompt, so the user knows there is more.
+PROMPT_MAX_UPDATES = 10
+PROMPT_MAX_UPDATE_CHARS = 300
+
+
+def execute_code_prompt(code: str) -> str:
+    """Confirmation text for execute_code: the whole script, never shortened.
+
+    The size comes first, so a client that cuts long prompts still shows that
+    there is more than what is on screen.
+    """
+    text = str(code)
+    return (
+        "Execute this PyQGIS code? It can modify your project and system. "
+        f"({len(text.splitlines())} lines, {len(text)} characters)\n\n{text}"
+    )
+
+
+def set_setting_prompt(key: str, value: Any) -> str:
+    return f"Set QGIS setting '{key}' to {value!r}? Incorrect settings can affect behavior."
+
+
+def updates_prompt(what: str, layer_id: str, updates: Any) -> str:
+    """Confirmation text for update_features / update_feature_geometry."""
+    entries = updates if isinstance(updates, list) else [updates]
+    lines = [f"Overwrite {what} of {len(entries)} feature(s) in layer {layer_id}?", ""]
+    for entry in entries[:PROMPT_MAX_UPDATES]:
+        text = json.dumps(entry, ensure_ascii=False, default=str)
+        if hidden := len(text[PROMPT_MAX_UPDATE_CHARS:]):
+            text = f"{text[:PROMPT_MAX_UPDATE_CHARS]}... ({hidden} more characters not shown)"
+        lines.append(text)
+    if hidden := len(entries[PROMPT_MAX_UPDATES:]):
+        lines.append(f"... and {hidden} more feature(s) not shown")
+    return "\n".join(lines)
+
+
+def field_calculator_prompt(layer_id: str, field_name: str, expression: str) -> str:
+    return (
+        f"Set field '{field_name}' on every feature of layer {layer_id}? "
+        f"Existing values are overwritten.\n\n{expression}"
+    )
+
+
+def replace_project_prompt(action: str) -> str:
+    """Confirmation text for the commands that replace the open project."""
+    return f"{action}? This replaces the open project; unsaved changes to it are lost."
+
+
 def batch_entry_error(commands: Any) -> str | None:
     """Why *commands* cannot be sent as a batch, else None.
 
@@ -197,12 +271,15 @@ def batch_entry_error(commands: Any) -> str | None:
     with a string ``type``: a list or dict there made the blocked-command test
     raise TypeError, which mcp>=2.1 masks as "Error executing tool".
     """
+    confirming = confirmation_enabled()
     if not isinstance(commands, list):
         return "commands must be a list of {'type': '<command>', 'params': {...}} objects"
     for i, cmd in enumerate(commands):
         if not isinstance(cmd, dict) or not isinstance(cmd.get("type"), str):
             return f"commands[{i}] must be an object with a string 'type', got {cmd!r:.80}"
-        if cmd["type"] in BATCH_BLOCKED_COMMANDS:
+        if cmd["type"] in BATCH_BLOCKED_COMMANDS or (
+            confirming and cmd["type"] in BATCH_BLOCKED_WHEN_CONFIRMING
+        ):
             return (
                 f"Command {cmd['type']!r} is not allowed in batch, "
                 "call it individually so confirmation can be requested"

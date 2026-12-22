@@ -382,3 +382,34 @@ async def test_compound_batch_waits_for_its_deadline_commands_like_granular_mode
     async with connect(mcp) as client:
         await client.call_tool("batch", {"action": "execute", "params": {"commands": commands}})
     assert send.await_args.kwargs["timeout"] == batch_timeout(commands) == 60 + 55 + 300
+
+
+@pytest.mark.parametrize(
+    ("tool", "action", "params", "shown"),
+    [
+        ("code", "execute", {"code": "danger()"}, "danger()"),
+        ("settings", "set", {"key": "qgis/enableMacros", "value": "Always"}, "Always"),
+        ("features", "update", {"layer_id": "L1", "updates": [{"fid": 7}]}, '"fid": 7'),
+        ("features", "update_geometry", {"layer_id": "L1", "updates": [{"fid": 7}]}, '"fid": 7'),
+        (
+            "field",
+            "calculate",
+            {"layer_id": "L1", "field_name": "owner", "expression": "upper(name)"},
+            "upper(name)",
+        ),
+        ("project", "load", {"path": "/tmp/a.qgz"}, "/tmp/a.qgz"),
+        ("project", "create", {"path": "/tmp/a.qgz"}, "/tmp/a.qgz"),
+        ("project", "restore_checkpoint", {"checkpoint_id": "c1"}, "c1"),
+    ],
+)
+@pytest.mark.asyncio
+async def test_declined_action_shows_its_target_and_sends_nothing(tool, action, params, shown):
+    """Compound mode asks as the granular tools do, and a refusal stops it (#80, #81)."""
+    send = AsyncMock(return_value={})
+    confirm = AsyncMock(return_value=False)
+    mcp = FastMCP("compound-confirm-test")
+    register_compound_tools(mcp, _send=send, _confirm_destructive=confirm)
+
+    await mcp.call_tool(tool, {"action": action, "params": params})
+    assert shown in confirm.await_args.args[1]
+    send.assert_not_called()
