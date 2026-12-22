@@ -340,7 +340,7 @@ After updating the plugin, click **Stop / Start** in the QGIS MCP dock widget (o
 | **Plugins** | `list_plugins`, `get_plugin_info`, `reload_plugin` |
 | **System** | `ping`, `diagnose`, `list_qgis_instances`, `get_qgis_info`, `get_raster_info`, `get_message_log`, `execute_code`, `batch_commands`, `validate_expression`, `get_project_variables`, `set_project_variable`, `get_setting`, `set_setting`, `transform_coordinates` |
 
-All tools are async with human-readable titles and annotations (`readOnly`, `destructive`, `idempotent`). Destructive tools rely on your client's own confirmation gate, which reads the `destructive` annotation; set `QGIS_MCP_AUTO_CONFIRM=0` to have the server elicit a second confirmation as well. Long-running tools report progress via MCP logging.
+All tools are async with human-readable titles and annotations (`readOnly`, `destructive`, `idempotent`). Destructive tools rely on your client's own confirmation gate, which reads the `destructive` annotation; set `QGIS_MCP_AUTO_CONFIRM=0` to have the server elicit a second confirmation as well (this needs a client that supports MCP elicitation). Long-running tools report progress via MCP logging.
 
 ### Compound tool mode
 
@@ -370,7 +370,7 @@ Groups: `system`, `project`, `layer`, `features`, `selection`, `style`, `canvas`
 | `QGIS_MCP_LOG_FILE` | `~/.local/share/qgis-mcp/server.log` | Log file path (empty to disable) |
 | `QGIS_MCP_LOG_LEVEL` | `INFO` | File log level |
 | `QGIS_MCP_TOOL_MODE` | `granular` | `granular` (126 tools) or `compound` (27 grouped) |
-| `QGIS_MCP_AUTO_CONFIRM` | on | Confirmation elicitation on destructive tools (`execute_code`, `remove_layer`, `delete_features`, ...) is skipped by default: your client already asks before running them, so it was a second prompt for the same call. Set to `0`/`false`/`no`/`off` to elicit anyway - worth it only for a client that runs tools unattended. |
+| `QGIS_MCP_AUTO_CONFIRM` | on | Confirmation elicitation on destructive tools (`execute_code`, `remove_layer`, `delete_features`, `update_features`, `field_calculator`, `load_project`, ...) is skipped by default: your client already asks before running them, so it was a second prompt for the same call. Set to `0`/`false`/`no`/`off` to elicit anyway - worth it only for a client that runs tools unattended. The client must support MCP elicitation: if it does not, or its prompt fails, these tools refuse to run. They are also refused inside `batch_commands` while this is off. |
 | `QGIS_MCP_MAX_ROWS` | _(unset)_ | Set in QGIS's environment: the most rows one call may return (`get_layer_features`, `get_unique_values`, `identify_features`, `execute_sql`, `execute_connection_sql`). A larger `limit`, or `-1`, is refused rather than trimmed; a call that does not say gets the cap. |
 | `QGIS_MCP_MAX_IMAGE_SIDE` | _(unset)_ | Set in QGIS's environment: the largest `width` or `height` `render_map` may return, in pixels. Same rule: larger is refused, unspecified gets the cap. |
 | `QGIS_MCP_AUDIT_LOG` | _(unset)_ | Set in QGIS's environment to a file path: the plugin appends one JSON line per command (time, command name, outcome, duration in ms), including calls from other socket clients and each command inside a batch. No parameters or results, so the file holds no project data; a name that is not a plugin command is recorded as `<unknown>`, so a client cannot write its own text there either. Rotated to `<path>.1` past 5 MB. |

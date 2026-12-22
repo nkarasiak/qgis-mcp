@@ -7,11 +7,16 @@ from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 from conftest import SOCKET_BACKED_RESOURCES, TOOL_COUNT, make_ctx
-from mcp.types import ElicitResult
-from mcp_compat import connect, destructive_hint
+from mcp.types import ElicitResult, ErrorData
+from mcp_compat import connect, destructive_hint, is_error
 
 import qgis_mcp.server as srv
-from qgis_mcp.helpers import BATCH_BLOCKED_COMMANDS
+from qgis_mcp.helpers import (
+    BATCH_BLOCKED_COMMANDS,
+    BATCH_BLOCKED_WHEN_CONFIRMING,
+    execute_code_prompt,
+    updates_prompt,
+)
 from qgis_mcp.server import NoBackChannelError, ToolError, _ConfirmSchema
 
 
@@ -666,14 +671,11 @@ async def test_transform_coordinates_bbox(mock_connection):
 
 
 @pytest.mark.asyncio
-async def test_remove_layer_proceeds_without_elicitation(mock_connection):
-    """When elicitation not supported (raises), tool proceeds (fail-open)."""
-    mock_connection.returns({"ok": True})
-
-    ctx = make_ctx(elicitation="unsupported")
-    output = await srv.remove_layer(ctx, layer_id="test_layer")
-    assert output == {"ok": True}
-    mock_connection.send_command.assert_called_once()
+async def test_remove_layer_refused_without_elicitation(mock_connection):
+    """The operator asked for a prompt nobody can answer: refuse, don't run (#82)."""
+    with pytest.raises(ToolError, match="QGIS_MCP_AUTO_CONFIRM"):
+        await srv.remove_layer(make_ctx(elicitation="unsupported"), layer_id="test_layer")
+    mock_connection.send_command.assert_not_called()
 
 
 # Every tool that calls _confirm_destructive. import_layer_to_connection only
@@ -694,16 +696,118 @@ CONFIRMATION_GATED_TOOLS = [
         "import_layer_to_connection",
         {"layer_id": "L1", "provider": "ogr", "connection": "db", "table": "t", "overwrite": True},
     ),
+    ("update_features", {"layer_id": "L1", "updates": [{"fid": 1, "attributes": {"a": 1}}]}),
+    (
+        "update_feature_geometry",
+        {"layer_id": "L1", "updates": [{"fid": 1, "geometry_wkt": "POINT(0 0)"}]},
+    ),
+    ("field_calculator", {"layer_id": "L1", "field_name": "owner", "expression": "NULL"}),
+    ("load_project", {"path": "/tmp/a.qgz"}),
+    ("create_new_project", {"path": "/tmp/a.qgz"}),
+    ("restore_checkpoint", {"checkpoint_id": "c1"}),
 ]
 
 
 @pytest.mark.parametrize(("tool_name", "kwargs"), CONFIRMATION_GATED_TOOLS)
 @pytest.mark.asyncio
 async def test_declined_confirmation_never_reaches_the_plugin(mock_connection, tool_name, kwargs):
-    """Refusing the prompt must abort, not fall through to the fail-open path."""
+    """Refusing the prompt must abort."""
     output = await getattr(srv, tool_name)(make_ctx(elicitation="decline"), **kwargs)
     assert output == {"ok": False, "message": "Cancelled by user"}
     mock_connection.send_command.assert_not_called()
+
+
+@pytest.mark.parametrize("client", ["no elicitation support", "prompt failed"])
+@pytest.mark.asyncio
+async def test_unanswered_confirmation_never_reaches_the_plugin(mock_connection, client):
+    """Through a real session: neither a client without prompts nor one whose prompt
+    fails may run a destructive tool (#82)."""
+
+    async def broken_prompt(context, params):
+        return ErrorData(code=-32603, message="could not show the prompt")
+
+    callback = broken_prompt if client == "prompt failed" else None
+    async with connect(srv.mcp, elicitation_callback=callback) as session:
+        for tool_name, kwargs in CONFIRMATION_GATED_TOOLS:
+            result = await session.call_tool(tool_name, kwargs)
+            assert is_error(result), tool_name
+            assert "QGIS_MCP_AUTO_CONFIRM" in result.content[0].text, tool_name
+    mock_connection.send_command.assert_not_called()
+
+
+@pytest.mark.asyncio
+async def test_declined_call_is_a_valid_result_for_the_client(mock_connection):
+    """The refusal must fit each tool's output schema, not only the Python caller."""
+
+    async def decline(context, params):
+        return ElicitResult(action="decline")
+
+    async with connect(srv.mcp, elicitation_callback=decline) as session:
+        for tool_name, kwargs in CONFIRMATION_GATED_TOOLS:
+            result = await session.call_tool(tool_name, kwargs)
+            assert not is_error(result), (tool_name, result.content)
+            assert "Cancelled by user" in result.content[0].text, tool_name
+    mock_connection.send_command.assert_not_called()
+
+
+@pytest.mark.asyncio
+async def test_every_confirmed_tool_is_annotated_destructive():
+    tools = {t.name: t for t in await srv.mcp.list_tools()}
+    for tool_name, _kwargs in CONFIRMATION_GATED_TOOLS:
+        assert destructive_hint(tools[tool_name]) is True, tool_name
+
+
+@pytest.mark.parametrize(
+    ("tool_name", "kwargs", "shown"),
+    [
+        ("execute_code", {"code": "import os\nos.remove('x')"}, ["import os\nos.remove('x')"]),
+        (
+            "set_setting",
+            {"key": "qgis/enableMacros", "value": "Always"},
+            ["enableMacros", "Always"],
+        ),
+        (
+            "update_features",
+            {"layer_id": "L1", "updates": [{"fid": 7, "attributes": {"owner": "mallory"}}]},
+            ["L1", '"fid": 7', "mallory"],
+        ),
+        (
+            "update_feature_geometry",
+            {"layer_id": "L1", "updates": [{"fid": 7, "geometry_wkt": "POINT(0 0)"}]},
+            ["L1", '"fid": 7', "POINT(0 0)"],
+        ),
+        (
+            "field_calculator",
+            {"layer_id": "L1", "field_name": "owner", "expression": "upper(name)"},
+            ["L1", "owner", "upper(name)"],
+        ),
+        ("load_project", {"path": "/tmp/a.qgz"}, ["/tmp/a.qgz", "unsaved changes"]),
+    ],
+)
+@pytest.mark.asyncio
+async def test_confirmation_shows_what_will_run(mock_connection, tool_name, kwargs, shown):
+    """A prompt that is the same for a harmless and a harmful call is no gate (#80)."""
+    ctx = make_ctx(elicitation="decline")
+    await getattr(srv, tool_name)(ctx, **kwargs)
+    message = ctx.elicit.await_args.kwargs["message"]
+    for text in shown:
+        assert text in message
+
+
+def test_execute_code_prompt_never_shortens_the_script():
+    code = "x = 1\n" * 5000 + "danger()"
+    prompt = execute_code_prompt(code)
+    assert prompt.endswith(code)
+    assert f"5001 lines, {len(code)} characters" in prompt
+
+
+def test_updates_prompt_says_what_it_leaves_out():
+    updates = [{"fid": i, "attributes": {"a": "v" * 1000}} for i in range(25)]
+    prompt = updates_prompt("attributes", "L1", updates)
+    assert "25 feature(s)" in prompt
+    assert "15 more feature(s) not shown" in prompt
+    assert "more characters not shown" in prompt
+    assert len(prompt) < 5000
 
 
 @pytest.mark.asyncio
@@ -1098,13 +1202,10 @@ async def test_remove_layout_tool_confirms(mock_connection):
 
 
 @pytest.mark.asyncio
-async def test_remove_layout_tool_fail_open(mock_connection):
-    # elicitation unsupported should still proceed (fail-open, like other destructive tools)
-    mock_connection.returns({"ok": True, "removed": "Map1"})
-
-    output = await srv.remove_layout(make_ctx(elicitation="unsupported"), layout_name="Map1")
-    assert output["ok"] is True
-    assert mock_connection.send_command.call_args[0][0] == "remove_layout"
+async def test_remove_layout_tool_fails_closed(mock_connection):
+    with pytest.raises(ToolError, match="QGIS_MCP_AUTO_CONFIRM"):
+        await srv.remove_layout(make_ctx(elicitation="unsupported"), layout_name="Map1")
+    mock_connection.send_command.assert_not_called()
 
 
 @pytest.mark.asyncio
@@ -1212,7 +1313,7 @@ async def test_destructive_tool_fails_closed_without_back_channel(mock_connectio
 
 @pytest.mark.asyncio
 async def test_confirm_destructive_reraises_non_mcp_errors(mock_connection):
-    """Only McpError means "unsupported"; anything else must surface (#27)."""
+    """Only McpError means the client did not answer; anything else must surface (#27)."""
     ctx = make_ctx()
     ctx.elicit = AsyncMock(side_effect=AttributeError("'dict' object has no attribute ..."))
     with pytest.raises(AttributeError):
@@ -1379,12 +1480,27 @@ async def test_import_layer_to_connection_confirms_only_on_overwrite(mock_connec
 
 
 def test_confirmation_gated_commands_blocked_in_batch():
-    """Batch must not be a way to skip the elicitation on the new destructive commands."""
-    assert {
-        "rollback_edits",
-        "execute_connection_sql",
-        "import_layer_to_connection",
-    } <= BATCH_BLOCKED_COMMANDS
+    """Batch must not be a way to skip the elicitation: every gated tool is blocked."""
+    gated = {name for name, _kwargs in CONFIRMATION_GATED_TOOLS}
+    assert gated <= BATCH_BLOCKED_COMMANDS | BATCH_BLOCKED_WHEN_CONFIRMING
+    assert not BATCH_BLOCKED_COMMANDS & BATCH_BLOCKED_WHEN_CONFIRMING
+
+
+@pytest.mark.parametrize("command", sorted(BATCH_BLOCKED_WHEN_CONFIRMING))
+@pytest.mark.asyncio
+async def test_updates_are_batchable_only_without_confirmation(
+    mock_connection, monkeypatch, command
+):
+    """By default nobody is asked, so batching these must keep working (#81)."""
+    batch = [{"type": command, "params": {}}]
+    with pytest.raises(ToolError, match=command):
+        await srv.batch_commands(make_ctx(), batch)
+    mock_connection.send_command.assert_not_called()
+
+    monkeypatch.delenv("QGIS_MCP_AUTO_CONFIRM")
+    mock_connection.returns([{"status": "success"}])
+    await srv.batch_commands(make_ctx(), batch)
+    assert mock_connection.send_command.call_args[0][0] == "batch"
 
 
 @pytest.mark.asyncio

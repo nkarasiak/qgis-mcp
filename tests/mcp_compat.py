@@ -42,6 +42,11 @@ def uri_template(template):
     return getattr(template, "uriTemplate", None) or template.uri_template
 
 
+def is_error(result):
+    """CallToolResult.isError on mcp 1.x, .is_error on 2.0."""
+    return result.isError if hasattr(result, "isError") else result.is_error
+
+
 def lowlevel_server(mcp):
     """The low-level Server behind a FastMCP (1.x) / MCPServer (2.x) instance."""
     server = getattr(mcp, "_mcp_server", None) or getattr(mcp, "_lowlevel_server", None)

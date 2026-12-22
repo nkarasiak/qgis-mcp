@@ -59,11 +59,17 @@ from qgis_mcp.helpers import (
     batch_entry_error,
     batch_timeout,
     code_failure_message,
+    confirmation_enabled,
     enrich_diagnose,
+    execute_code_prompt,
     feature_limit_error,
+    field_calculator_prompt,
     make_layer_response,
     make_project_response,
     make_render_response,
+    replace_project_prompt,
+    set_setting_prompt,
+    updates_prompt,
     with_optional,
 )
 from qgis_mcp.protocol import allowed_commands, token_required
@@ -507,48 +513,40 @@ class _ConfirmSchema(BaseModel):
 async def _confirm_destructive(ctx: Context, message: str) -> bool:
     """Ask user for confirmation before destructive operation.
 
-    Returns True if client doesn't support elicitation (fail-open), since
-    the tool is already marked destructive via ToolAnnotations and the client
-    can gate execution at the tool-call level. Raises ToolError if the
-    request could not be delivered at all (fail-closed) - client capability is
-    unknown in that case, so proceeding would silently defeat the confirmation
-    gate the caller explicitly opted into.
-
     Skipped by default: MCP clients gate destructive tool calls themselves
     (helped by the destructiveHint annotation), so eliciting here is a second
     prompt for the same call - and two prompts train click-through, which makes
     the client's own prompt worse. Set ``QGIS_MCP_AUTO_CONFIRM=0`` (or false/no/
-    off) to elicit anyway, for a client that runs tools unattended. Read per
-    call so a long-lived server honors changes.
+    off) to elicit anyway, for a client that runs tools unattended.
+
+    Once the operator asked for the prompt, every failure to get an answer
+    raises ToolError (fail-closed), a client without elicitation support
+    included: a client that runs tools unattended does not ask by itself, so
+    proceeding would mean that nobody was asked (#82).
     """
-    if os.environ.get("QGIS_MCP_AUTO_CONFIRM", "").strip().lower() not in {
-        "0",
-        "false",
-        "no",
-        "off",
-    }:
+    if not confirmation_enabled():
         return True
     try:
         response = await ctx.elicit(message=message, schema=_ConfirmSchema)
     except NoBackChannelError as e:
         # The client may well support elicitation - this connection just has no
         # channel for server-initiated requests (protocol 2026-07-28 per-request
-        # dispatch, stateless or JSON-response streamable HTTP). We were never
-        # able to ask, so - unlike genuine "client doesn't support elicitation" -
-        # fail closed: QGIS_MCP_AUTO_CONFIRM=0 means the operator wants a gate.
+        # dispatch, stateless or JSON-response streamable HTTP).
         raise ToolError(
             "Cannot confirm destructive operation: this connection has no "
             "back-channel for server-initiated requests, so the confirmation "
             "prompt cannot be sent. Unset QGIS_MCP_AUTO_CONFIRM to rely on the "
             "client's own destructive-tool gate instead."
         ) from e
-    except McpError:
-        # Client doesn't support elicitation - proceed (fail-open).
-        # The destructive ToolAnnotations hint lets clients gate at call time.
-        # Only McpError is caught: a malformed elicit() call must not read as
-        # "unsupported" and silently skip every confirmation (#27).
-        logger.info("Elicitation not supported by client, proceeding with operation")
-        return True
+    except McpError as e:
+        # No elicitation support, or the client's prompt failed. Anything else
+        # surfaces as it is: a malformed elicit() call is a bug here (#27).
+        raise ToolError(
+            "Cannot confirm destructive operation: the client does not support "
+            f"confirmation prompts (MCP elicitation) or its prompt failed ({e}). "
+            "Nothing was run. Unset QGIS_MCP_AUTO_CONFIRM to rely on the client's "
+            "own destructive-tool gate instead."
+        ) from e
     return response.action == "accept" and bool(response.data and response.data.confirm)
 
 
@@ -779,7 +777,9 @@ async def get_project_info(ctx: Context, instance: str | None = None) -> dict[st
     "unsaved changes to it are lost. Layers whose source is missing are kept as unavailable "
     "and listed in 'unavailable_layers'.",
 )
-async def load_project(ctx: Context, path: str, instance: str | None = None) -> list:
+async def load_project(ctx: Context, path: str, instance: str | None = None) -> list | dict:
+    if not await _confirm_destructive(ctx, replace_project_prompt(f"Load project {path}")):
+        return {"ok": False, "message": "Cancelled by user"}
     await ctx.info(f"Loading project: {path}")
     result = await _send("load_project", {"path": path}, instance=instance)
     return make_project_response(result)
@@ -791,7 +791,9 @@ async def load_project(ctx: Context, path: str, instance: str | None = None) -> 
     description="Create a new empty QGIS project and save it to the given path. Replaces the "
     "open project; unsaved changes to it are lost.",
 )
-async def create_new_project(ctx: Context, path: str, instance: str | None = None) -> list:
+async def create_new_project(ctx: Context, path: str, instance: str | None = None) -> list | dict:
+    if not await _confirm_destructive(ctx, replace_project_prompt(f"Create new project {path}")):
+        return {"ok": False, "message": "Cancelled by user"}
     result = await _send("create_new_project", {"path": path}, instance=instance)
     return make_project_response(result)
 
@@ -847,6 +849,10 @@ async def list_checkpoints(ctx: Context, instance: str | None = None) -> dict[st
     "export_session afterwards replays the restored state, not the undone steps.",
 )
 async def restore_checkpoint(ctx: Context, checkpoint_id: str, instance: str | None = None) -> dict:
+    if not await _confirm_destructive(
+        ctx, replace_project_prompt(f"Restore checkpoint {checkpoint_id}")
+    ):
+        return {"ok": False, "message": "Cancelled by user"}
     return await _send(
         "restore_checkpoint",
         {"checkpoint_id": checkpoint_id},
@@ -1102,6 +1108,8 @@ async def update_features(
     updates: list[dict],
     instance: str | None = None,
 ) -> dict:
+    if not await _confirm_destructive(ctx, updates_prompt("attributes", layer_id, updates)):
+        return {"ok": False, "message": "Cancelled by user"}
     return await _send(
         "update_features", {"layer_id": layer_id, "updates": updates}, instance=instance
     )
@@ -1148,6 +1156,8 @@ async def update_feature_geometry(
     updates: list[dict],
     instance: str | None = None,
 ) -> dict:
+    if not await _confirm_destructive(ctx, updates_prompt("geometry", layer_id, updates)):
+        return {"ok": False, "message": "Cancelled by user"}
     return await _send(
         "update_feature_geometry", {"layer_id": layer_id, "updates": updates}, instance=instance
     )
@@ -1850,6 +1860,7 @@ async def export_layer(
 
 @mcp.tool(
     title="Field Calculator",
+    annotations=ToolAnnotations(destructiveHint=True),
     description="Add (if missing) + populate a field from a QGIS expression, per feature, in-place. "
     "field_type: string|int|double|bool|date|datetime (default double). "
     "Example: expression='$area', field_name='area'. $area/$length use the project's "
@@ -1869,6 +1880,10 @@ async def field_calculator(
     precision: int = 0,
     instance: str | None = None,
 ) -> dict:
+    if not await _confirm_destructive(
+        ctx, field_calculator_prompt(layer_id, field_name, expression)
+    ):
+        return {"ok": False, "message": "Cancelled by user"}
     return await _send(
         "field_calculator",
         {
@@ -1989,9 +2004,7 @@ async def render_map(
 async def execute_code(
     ctx: Context, code: str, timeout: int | None = None, instance: str | None = None
 ) -> dict:
-    if not await _confirm_destructive(
-        ctx, "Execute arbitrary PyQGIS code? This can modify your project and system."
-    ):
+    if not await _confirm_destructive(ctx, execute_code_prompt(code)):
         return {"ok": False, "message": "Cancelled by user"}
     await ctx.info("Executing PyQGIS code...")
     await ctx.report_progress(0, 100)
@@ -2546,9 +2559,7 @@ async def get_setting(ctx: Context, key: str, instance: str | None = None) -> di
     description="Write a QGIS setting. Use with care - incorrect settings can affect QGIS behavior.",
 )
 async def set_setting(ctx: Context, key: str, value: str, instance: str | None = None) -> dict:
-    if not await _confirm_destructive(
-        ctx, f"Set QGIS setting '{key}'? Incorrect settings can affect behavior."
-    ):
+    if not await _confirm_destructive(ctx, set_setting_prompt(key, value)):
         return {"ok": False, "message": "Cancelled by user"}
     return await _send("set_setting", {"key": key, "value": value}, instance=instance)
 
