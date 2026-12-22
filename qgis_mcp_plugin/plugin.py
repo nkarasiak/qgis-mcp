@@ -10,10 +10,11 @@ import os
 from pathlib import Path
 
 from qgis.core import QgsMessageLog, QgsSettings
-from qgis.PyQt.QtCore import QSize, QTimer, QUrl
+from qgis.PyQt.QtCore import QSize, QThread, QTimer, QUrl
 from qgis.PyQt.QtGui import QColor, QDesktopServices, QIcon, QPainter, QPen
 from qgis.PyQt.QtWidgets import (
     QAction,
+    QApplication,
     QCheckBox,
     QDialog,
     QHBoxLayout,
@@ -57,6 +58,8 @@ from .constants import (
 )
 from .server import QgisMCPServer
 
+LAUNCH_POLL_MS = 100
+
 
 class QgisMCPPlugin:
     """Main plugin class for QGIS MCP"""
@@ -70,7 +73,7 @@ class QgisMCPPlugin:
         self.help_action = None
         self.tool_button = None
         self._toolbar_action = None  # the action wrapping the tool button
-        self._waiting_for_launch = False
+        self._launch_timer = None  # set while autostart waits for QGIS
 
     def _logo_icon(self):
         """Load the MCP logo from the plugin directory."""
@@ -272,27 +275,42 @@ class QgisMCPPlugin:
     def _autostart(self):
         """Start the server, once QGIS has finished launching.
 
-        QGIS loads plugins first, then replaces the project (a new one, or the
-        file it was opened with) and emits initializationCompleted. A client
-        served before that has its work dropped, although each command
+        QGIS loads plugins first and only then sets up the project: a new one,
+        the file it was opened with, or the one its settings open at launch. A
+        client served before that has its work dropped, although each command
         reported success. The main window is shown only at the end of the
-        launch, so a visible one means the plugin was enabled or reloaded
-        later: the signal will not come again.
+        launch, so a visible one means the plugin was enabled or reloaded later.
         """
         if self.iface.mainWindow().isVisible():
             self._start_server()
-        else:
-            self._waiting_for_launch = True
-            self.iface.initializationCompleted.connect(self._on_launch_completed)
+            return
+        self._launch_timer = QTimer()
+        self._launch_timer.timeout.connect(self._start_once_launched)
+        self._launch_timer.start(LAUNCH_POLL_MS)
 
-    def _on_launch_completed(self):
-        self._stop_waiting_for_launch()
-        self._start_server()
+    def _start_once_launched(self):
+        if self._launch_finished():
+            self._stop_waiting_for_launch()
+            self._start_server()
+
+    @staticmethod
+    def _launch_finished():
+        """Whether QGIS's main event loop runs, which it enters last.
+
+        iface.initializationCompleted comes too early: QGIS opens the project
+        its settings name in response to that same signal, after this plugin's
+        slot. Timers fire during that load, but with no event loop entered, or
+        only that of a dialog the load opened (unavailable layers, credentials).
+        """
+        loops = QThread.currentThread().loopLevel()
+        if QApplication.activeModalWidget() is not None:
+            loops -= 1
+        return loops > 0
 
     def _stop_waiting_for_launch(self):
-        if self._waiting_for_launch:
-            self._waiting_for_launch = False
-            self.iface.initializationCompleted.disconnect(self._on_launch_completed)
+        if self._launch_timer is not None:
+            self._launch_timer.stop()
+            self._launch_timer = None
 
     def _start_server(self):
         """Start the socket server unless it runs (autostart, configurator dialog).
