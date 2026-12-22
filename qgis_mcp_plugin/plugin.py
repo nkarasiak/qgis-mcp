@@ -10,10 +10,11 @@ import os
 from pathlib import Path
 
 from qgis.core import QgsMessageLog, QgsSettings
-from qgis.PyQt.QtCore import QSize, QTimer, QUrl
+from qgis.PyQt.QtCore import QSize, QThread, QTimer, QUrl
 from qgis.PyQt.QtGui import QColor, QDesktopServices, QIcon, QPainter, QPen
 from qgis.PyQt.QtWidgets import (
     QAction,
+    QApplication,
     QCheckBox,
     QDialog,
     QHBoxLayout,
@@ -57,6 +58,8 @@ from .constants import (
 )
 from .server import QgisMCPServer
 
+LAUNCH_POLL_MS = 100
+
 
 class QgisMCPPlugin:
     """Main plugin class for QGIS MCP"""
@@ -70,6 +73,7 @@ class QgisMCPPlugin:
         self.help_action = None
         self.tool_button = None
         self._toolbar_action = None  # the action wrapping the tool button
+        self._launch_timer = None  # set while autostart waits for QGIS
 
     def _logo_icon(self):
         """Load the MCP logo from the plugin directory."""
@@ -160,8 +164,7 @@ class QgisMCPPlugin:
 
         # Auto-start if enabled
         if self.autostart_cb.isChecked():
-            self.action.setChecked(True)
-            self.toggle_server(True)
+            self._autostart()
 
         # Proactive Welcome / Setup check
         QTimer.singleShot(1000, self._proactive_setup_check)
@@ -269,8 +272,48 @@ class QgisMCPPlugin:
             f"MCP server running on :{port} - {count} {plural} connected - click to stop"
         )
 
-    def _start_server_from_dialog(self):
-        """Start the socket server on behalf of the configurator dialog.
+    def _autostart(self):
+        """Start the server, once QGIS has finished launching.
+
+        QGIS loads plugins first and only then sets up the project: a new one,
+        the file it was opened with, or the one its settings open at launch. A
+        client served before that has its work dropped, although each command
+        reported success. The main window is shown only at the end of the
+        launch, so a visible one means the plugin was enabled or reloaded later.
+        """
+        if self.iface.mainWindow().isVisible():
+            self._start_server()
+            return
+        self._launch_timer = QTimer()
+        self._launch_timer.timeout.connect(self._start_once_launched)
+        self._launch_timer.start(LAUNCH_POLL_MS)
+
+    def _start_once_launched(self):
+        if self._launch_finished():
+            self._stop_waiting_for_launch()
+            self._start_server()
+
+    def _launch_finished(self):
+        """Whether QGIS's main event loop runs, which it enters last.
+
+        iface.initializationCompleted comes too early: QGIS opens the project
+        its settings name in response to that same signal, after this plugin's
+        slot. Timers fire during that load too, and it can run event loops of
+        its own (a dialog, the wait for a WMS server). QGIS keeps the canvas
+        frozen from its start to its end, which tells those from the main loop.
+        A dialog may also open before the load, so an open one means waiting.
+        """
+        if self.iface.mapCanvas().isFrozen() or QApplication.activeModalWidget() is not None:
+            return False
+        return QThread.currentThread().loopLevel() > 0
+
+    def _stop_waiting_for_launch(self):
+        if self._launch_timer is not None:
+            self._launch_timer.stop()
+            self._launch_timer = None
+
+    def _start_server(self):
+        """Start the socket server unless it runs (autostart, configurator dialog).
 
         Returns the running server, or None if it failed to bind. Goes through
         the toolbar action so the icon and checked state stay in sync.
@@ -286,7 +329,7 @@ class QgisMCPPlugin:
             self.iface,
             self.iface.mainWindow(),
             server=self.server,
-            start_server=self._start_server_from_dialog,
+            start_server=self._start_server,
         )
         dlg.exec()
         # Reflect an auto-start change made in the dialog onto the toolbar checkbox.
@@ -397,6 +440,7 @@ class QgisMCPPlugin:
             self.port_spin.setEnabled(True)
 
     def unload(self):
+        self._stop_waiting_for_launch()
         if self.server:
             self.server.stop()
             self.server = None
