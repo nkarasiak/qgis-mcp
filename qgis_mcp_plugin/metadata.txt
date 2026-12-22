@@ -20,7 +20,7 @@ about=Socket server plugin that exposes QGIS operations to LLMs through the
     - Non-blocking TCP socket server with length-prefixed framing
     - Toolbar button with port configuration dropdown
 
-version=0.16.3
+version=0.16.4
 author=Nicolas Karasiak
 email=nicart@gmail.com
 tags=mcp,ai,claude,llm,automation,socket,remote
@@ -32,7 +32,11 @@ category=Plugins
 icon=icons/icon.png
 experimental=False
 deprecated=False
-changelog=0.16.3 : Clients are no longer dropped when they connect during another client's long
+changelog=0.16.4 : With QGIS_MCP_AUTO_CONFIRM=0, prompts show the script or new value (#80), six
+    more tools ask (#81), and nothing runs if the client cannot show the prompt (#82).
+    Autostart waits until QGIS has finished launching (#85). Checkpoint ids are not
+    reused after a restart (#84). Thanks to @Vancir.
+    0.16.3 : Clients are no longer dropped when they connect during another client's long
     command (#76), or just as several others disconnect.
     The installer keeps a working CLI entry when replacing it fails, and saves a copy first
     (#76, #77). Client configs are written with private permissions from the start (#76).
