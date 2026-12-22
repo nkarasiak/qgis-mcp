@@ -2,6 +2,7 @@
 
 import contextlib
 import os
+import secrets
 import tempfile
 import time
 from typing import ClassVar
@@ -114,7 +115,9 @@ class SessionHandlers:
         not yet committed are in neither.
         """
         project = QgsProject.instance()
-        checkpoint_id = f"cp{next(self._checkpoint_ids)}"
+        # The counter restarts with the server, so an id a client still holds from
+        # before must not name a newer checkpoint: the random part keeps it unknown.
+        checkpoint_id = f"cp{next(self._checkpoint_ids)}-{secrets.token_hex(4)}"
         if self._checkpoint_dir is None:
             self._checkpoint_dir = tempfile.mkdtemp(prefix="qgis-mcp-checkpoints-")
         path = os.path.join(self._checkpoint_dir, f"{checkpoint_id}.qgz")

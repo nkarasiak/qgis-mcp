@@ -251,10 +251,25 @@ def test_checkpoint_leaves_the_project_file_name_alone(server, plugin_handlers, 
     server.create_checkpoint()
 
     written_to = project.write.call_args.args[0]
-    assert written_to.endswith("cp1.qgz") and written_to != "/work/city.qgz"
+    assert written_to.endswith(".qgz") and written_to != "/work/city.qgz"
     project.setFileName.assert_called_with("/work/city.qgz")
     project.setDirty.assert_called_with(False)
     server.stop()
+
+
+def test_a_checkpoint_id_is_not_reused_after_a_restart(server, plugin_handlers, monkeypatch):
+    """The counter starts over with a new server; an id from before must stay unknown."""
+    _project_at(plugin_handlers, monkeypatch, "", {})
+    old_id = server.create_checkpoint()["id"]
+    server.stop()
+    restarted = type(server)()
+    new_id = restarted.create_checkpoint()["id"]
+
+    assert old_id.split("-")[0] == new_id.split("-")[0] == "cp1"
+    assert old_id != new_id
+    with pytest.raises(plugin_handlers.session.CommandError, match=f"Known checkpoints: {new_id}"):
+        restarted.restore_checkpoint(old_id)
+    restarted.stop()
 
 
 def test_unknown_checkpoint_names_the_known_ones(server, plugin_handlers):
