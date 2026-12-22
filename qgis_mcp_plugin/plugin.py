@@ -70,6 +70,7 @@ class QgisMCPPlugin:
         self.help_action = None
         self.tool_button = None
         self._toolbar_action = None  # the action wrapping the tool button
+        self._waiting_for_launch = False
 
     def _logo_icon(self):
         """Load the MCP logo from the plugin directory."""
@@ -160,8 +161,7 @@ class QgisMCPPlugin:
 
         # Auto-start if enabled
         if self.autostart_cb.isChecked():
-            self.action.setChecked(True)
-            self.toggle_server(True)
+            self._autostart()
 
         # Proactive Welcome / Setup check
         QTimer.singleShot(1000, self._proactive_setup_check)
@@ -269,8 +269,33 @@ class QgisMCPPlugin:
             f"MCP server running on :{port} - {count} {plural} connected - click to stop"
         )
 
-    def _start_server_from_dialog(self):
-        """Start the socket server on behalf of the configurator dialog.
+    def _autostart(self):
+        """Start the server, once QGIS has finished launching.
+
+        QGIS loads plugins first, then replaces the project (a new one, or the
+        file it was opened with) and emits initializationCompleted. A client
+        served before that has its work dropped, although each command
+        reported success. The main window is shown only at the end of the
+        launch, so a visible one means the plugin was enabled or reloaded
+        later: the signal will not come again.
+        """
+        if self.iface.mainWindow().isVisible():
+            self._start_server()
+        else:
+            self._waiting_for_launch = True
+            self.iface.initializationCompleted.connect(self._on_launch_completed)
+
+    def _on_launch_completed(self):
+        self._stop_waiting_for_launch()
+        self._start_server()
+
+    def _stop_waiting_for_launch(self):
+        if self._waiting_for_launch:
+            self._waiting_for_launch = False
+            self.iface.initializationCompleted.disconnect(self._on_launch_completed)
+
+    def _start_server(self):
+        """Start the socket server unless it runs (autostart, configurator dialog).
 
         Returns the running server, or None if it failed to bind. Goes through
         the toolbar action so the icon and checked state stay in sync.
@@ -286,7 +311,7 @@ class QgisMCPPlugin:
             self.iface,
             self.iface.mainWindow(),
             server=self.server,
-            start_server=self._start_server_from_dialog,
+            start_server=self._start_server,
         )
         dlg.exec()
         # Reflect an auto-start change made in the dialog onto the toolbar checkbox.
@@ -397,6 +422,7 @@ class QgisMCPPlugin:
             self.port_spin.setEnabled(True)
 
     def unload(self):
+        self._stop_waiting_for_launch()
         if self.server:
             self.server.stop()
             self.server = None
