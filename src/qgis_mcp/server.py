@@ -3514,7 +3514,8 @@ async def layer_info_resource(layer_id: str) -> str:
     description="Sample features (first 10) from a vector layer" + _IMPLICIT,
 )
 async def layer_features_resource(layer_id: str) -> str:
-    return json.dumps(await _send("get_layer_features", {"layer_id": layer_id, "limit": 10}))
+    # No limit: the plugin's default is 10, or its read cap when that is lower.
+    return json.dumps(await _send("get_layer_features", {"layer_id": layer_id}))
 
 
 @mcp.resource(

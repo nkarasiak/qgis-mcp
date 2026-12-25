@@ -1528,3 +1528,13 @@ def test_resource_cache_evicts_oldest_past_the_cap():
     assert oldest not in srv._resource_cache
     assert newest in srv._resource_cache
     srv._resource_cache.clear()
+
+
+async def test_the_sample_features_resource_leaves_the_limit_to_the_plugin(mock_connection):
+    """A fixed 10 is refused by a plugin whose QGIS_MCP_MAX_ROWS is lower."""
+    mock_connection.send_command.return_value = {"status": "success", "result": {"features": []}}
+    await srv.layer_features_resource("L1")
+    assert mock_connection.send_command.call_args[0][:2] == (
+        "get_layer_features",
+        {"layer_id": "L1"},
+    )
