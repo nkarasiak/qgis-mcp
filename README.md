@@ -218,8 +218,7 @@ For the full guide see [`docs/agent-integration.md`](docs/agent-integration.md).
 python install.py --non-interactive --clients opencode
 ```
 
-This writes the correct config block to `~/.config/opencode/config.json`
-(`%APPDATA%\opencode\config.json` on Windows).
+This writes the correct config block to `~/.config/opencode/config.json`.
 
 To configure manually, add to your `opencode.json` or global opencode config:
 

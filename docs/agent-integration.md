@@ -103,7 +103,7 @@ existing file and leaving a `.bak` beside it).
 | Qwen Code | `qwen` | `~/.qwen/settings.json` | `mcpServers` |
 | GitHub Copilot CLI | `copilot-cli` | `~/.copilot/mcp-config.json` (or `$COPILOT_HOME/mcp-config.json`) | `mcpServers` |
 | LM Studio | `lmstudio` | `~/.lmstudio/mcp.json` | `mcpServers` |
-| opencode | `opencode` | `~/.config/opencode/config.json` (Windows: `%APPDATA%\opencode\config.json`) | `mcp` (`{"type": "local", "command": [...]}`) |
+| opencode | `opencode` | `~/.config/opencode/config.json` | `mcp` (`{"type": "local", "command": [...]}`) |
 
 Claude Code (`claude-code`) and Codex CLI (`codex`) are configured through their own
 `mcp add` subcommands instead of a config file; Hermes needs manual steps (below).

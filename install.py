@@ -103,10 +103,8 @@ def _client_registry() -> dict[str, ClientInfo]:
         zed_cfg = home / ".config" / "zed" / "settings.json"
 
     # opencode (https://opencode.ai) - uses "mcp" key with type/command-array format
-    if sys.platform == "win32":
-        opencode_cfg = appdata / "opencode" / "config.json"
-    else:
-        opencode_cfg = home / ".config" / "opencode" / "config.json"
+    # ~/.config on Windows too: opencode never reads %APPDATA%.
+    opencode_cfg = home / ".config" / "opencode" / "config.json"
 
     # Hermes desktop app (Windows) - uses config.yaml with mcpServers block.
     # Requires a .bat launcher to avoid Hermes's venv polluting the MCP server.
@@ -628,7 +626,9 @@ def configure_client(client_name: str, remote: bool) -> None:
     # assignment below raise instead of being replaced.
     if not isinstance(config.get(key), dict):
         config[key] = {}
-    config[key]["qgis"] = entry
+    # Keep what the user added to the entry, "env" above all: it can hold the token.
+    old = config[key].get("qgis")
+    config[key]["qgis"] = {**old, **entry} if isinstance(old, dict) and "command" in old else entry
     _write_json(path, config)
     print(f"  Wrote: {path}")
 

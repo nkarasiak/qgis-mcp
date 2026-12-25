@@ -5,7 +5,6 @@ configurator in :mod:`qgis_mcp_plugin.configurator`.
 """
 
 import contextlib
-import json
 import os
 from pathlib import Path
 
@@ -46,6 +45,8 @@ from .configurator import (
     _client_config_registry,
     _qgis_entry_has_refresh,
     _remove_refresh_from_entry,
+    config_section,
+    load_config,
     write_json_atomic,
 )
 from .constants import (
@@ -191,8 +192,8 @@ class QgisMCPPlugin:
             "via the Model Context Protocol.</p>"
             "<p><b>Quick start:</b></p>"
             "<ol>"
-            "<li>Click the MCP toolbar icon → <b>Start Server</b></li>"
-            "<li>Open <b>Configure…</b> in the same menu to connect your AI client</li>"
+            "<li>Click the <b>QGIS MCP</b> toolbar button: it turns green while the server runs</li>"
+            "<li>Open <b>Configure…</b> from the arrow beside it to connect your AI client</li>"
             "<li>Ask your assistant to work with your project</li>"
             "</ol>"
         )
@@ -360,12 +361,12 @@ class QgisMCPPlugin:
             if not path.exists():
                 continue
             try:
-                with open(path, encoding="utf-8") as f:
-                    data = json.load(f)
-            except (json.JSONDecodeError, OSError):
+                data, plain = load_config(path)
+                entry = config_section(data, info["key"]).get("qgis")
+            except (OSError, ValueError):
                 continue
-            entry = data.get(info["key"], {}).get("qgis")
-            if _qgis_entry_has_refresh(entry):
+            # Writing a file with comments back would delete them.
+            if plain and _qgis_entry_has_refresh(entry):
                 affected.append((client, path, info["key"], data))
 
         if not affected:
