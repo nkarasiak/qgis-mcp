@@ -101,8 +101,9 @@ def enrich_diagnose(result: dict) -> dict:
             "older half was built will be missing or refused, so matching them "
             "is recommended rather than required. Restart your MCP client after "
             "running the fix. If its config names a release (.../tags/v...zip), the "
-            "fix changes nothing: update the config instead, in QGIS under "
-            "Plugins > QGIS MCP > MCP Setup Configurator."
+            "fix changes nothing: update the QGIS MCP plugin to the latest release "
+            "first, then click Apply Config in QGIS under Plugins > QGIS MCP > "
+            "MCP Setup Configurator."
         )
     # An older plugin's diagnose may not carry either key, and this check is the
     # one that reports exactly that kind of drift - it must not raise on it.

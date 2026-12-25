@@ -33,7 +33,6 @@ from .constants import (
     DEFAULT_PORT,
     PLUGIN_DIR,
     SETTINGS_PREFIX,
-    env_port,
     plugin_version,
     server_archive_url,
 )
@@ -161,9 +160,22 @@ def merged_entry(old, new, port=DEFAULT_PORT, env_key="env"):
     elsewhere = "QGIS_MCP_HOST" in env or "QGIS_MCP_INSTANCES" in env
     if not elsewhere and (port != DEFAULT_PORT or "QGIS_MCP_PORT" in env):
         env["QGIS_MCP_PORT"] = str(port)
+    merged.pop(env_key, None)  # not an object: no client can use it
     if env:
         merged[env_key] = env
     return merged
+
+
+def entry_problem(entry, env_key="env"):
+    """Why a client cannot launch the qgis entry, or None."""
+    if entry is None:
+        return "Not configured"
+    # A server started some other way is reached by "url" ("serverUrl", ...).
+    if not isinstance(entry, dict) or not any(k == "command" or "url" in k.lower() for k in entry):
+        return "The qgis entry has no command to run"
+    if not isinstance(entry.get(env_key) or {}, dict):
+        return f'The qgis entry\'s "{env_key}" is not a JSON object'
+    return None
 
 
 def _is_dev_checkout(repo_dir):
@@ -281,13 +293,15 @@ def _remove_refresh_from_entry(entry):
 
 
 class MCPConfiguratorDialog(QDialog):
-    def __init__(self, iface, parent=None, server=None, start_server=None):
+    def __init__(self, iface, parent=None, server=None, start_server=None, port=DEFAULT_PORT):
         super().__init__(parent)
         self.iface = iface
         # The running QgisMCPServer, when there is one: it knows which MCP server
         # versions have actually connected, which is the only way this dialog can
         # report drift between the two halves.
         self.server = server
+        # The toolbar's port, which the server binds when it starts.
+        self.port = port
         # Callable that starts the socket server and returns it (or None on
         # failure). Supplied by the plugin, which owns the toolbar state.
         self.start_server = start_server
@@ -553,10 +567,7 @@ class MCPConfiguratorDialog(QDialog):
         """The port this QGIS listens on, or will once started."""
         if self.server is not None:
             return self.server.port
-        with contextlib.suppress(ValueError):
-            if env_port():
-                return env_port()
-        return QgsSettings().value(f"{SETTINGS_PREFIX}/port", DEFAULT_PORT, type=int)
+        return self.port
 
     def _copy_preview(self):
         QgsApplication.clipboard().setText(self.preview_edit.toPlainText())
@@ -836,8 +847,10 @@ class MCPConfiguratorDialog(QDialog):
 
         text, color = "Configured. Restart the client after a change", "green"
         release = pinned_release(entry)
-        if entry is None:
-            text, color = "Not configured", "orange"
+        env_key = self._env_key(client)
+        problem = entry_problem(entry, env_key)
+        if problem:
+            text, color = problem, "orange"
         elif release and release != plugin_version():
             text = f"Configured for server {release}, this plugin is {plugin_version()}"
             color = "orange"
@@ -848,8 +861,8 @@ class MCPConfiguratorDialog(QDialog):
             )
         elif color == "orange":
             text += ": click Apply Config"
-        env = entry.get(self._env_key(client)) if isinstance(entry, dict) else None
-        if os.environ.get("QGIS_MCP_TOKEN") and "QGIS_MCP_TOKEN" not in (env or {}):
+        env = {} if problem else entry.get(env_key) or {}
+        if os.environ.get("QGIS_MCP_TOKEN") and "QGIS_MCP_TOKEN" not in env:
             text += ". QGIS requires a token: set QGIS_MCP_TOKEN in this entry's env as well"
             color = "orange"
         return text, color, plain

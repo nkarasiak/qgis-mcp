@@ -331,6 +331,7 @@ class QgisMCPPlugin:
             self.iface.mainWindow(),
             server=self.server,
             start_server=self._start_server,
+            port=self.port_spin.value() if hasattr(self, "port_spin") else DEFAULT_PORT,
         )
         dlg.exec()
         # Reflect an auto-start change made in the dialog onto the toolbar checkbox.
@@ -353,7 +354,7 @@ class QgisMCPPlugin:
             return
 
         repo_dir = Path(__file__).resolve().parent.parent
-        affected = []  # (client, path, key, data)
+        affected = []  # (client, path, key)
         for client, info in _client_config_registry(repo_dir).items():
             if info.get("print_only"):
                 continue
@@ -367,7 +368,7 @@ class QgisMCPPlugin:
                 continue
             # Writing a file with comments back would delete them.
             if plain and _qgis_entry_has_refresh(entry):
-                affected.append((client, path, info["key"], data))
+                affected.append((client, path, info["key"]))
 
         if not affected:
             return  # nothing to migrate - stay silent
@@ -396,12 +397,18 @@ class QgisMCPPlugin:
             return
 
         updated = []
-        for client, path, key, data in affected:
-            _remove_refresh_from_entry(data[key]["qgis"])
+        for client, path, key in affected:
             try:
+                # Read again: the client may have saved its config while the
+                # question was on screen.
+                data, plain = load_config(path)
+                entry = config_section(data, key).get("qgis")
+                if not plain or not _qgis_entry_has_refresh(entry):
+                    continue
+                _remove_refresh_from_entry(entry)
                 write_json_atomic(path, data)
                 updated.append(client)
-            except OSError as e:
+            except (OSError, ValueError) as e:
                 QgsMessageLog.logMessage(
                     f"Failed to update {client} config: {e}", "MCP", MSG_CRITICAL
                 )

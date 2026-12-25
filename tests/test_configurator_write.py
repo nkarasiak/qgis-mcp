@@ -184,3 +184,29 @@ def test_the_pinned_release_is_found_in_either_shape(configurator):
 
 def test_a_refresh_check_survives_an_entry_without_args(configurator):
     assert not configurator._qgis_entry_has_refresh({"command": "uvx", "args": None})
+
+
+@pytest.mark.parametrize(
+    ("entry", "problem"),
+    [
+        (None, "Not configured"),
+        ("uvx", "no command"),
+        (["uvx"], "no command"),
+        ({"args": []}, "no command"),
+        ({"command": "uvx", "env": True}, "not a JSON object"),
+        ({"command": "uvx", "env": None}, None),
+        ({"command": ["uvx"], "env": {"A": "b"}}, None),
+        ({"url": "http://localhost:8000/mcp"}, None),
+        ({"serverUrl": "http://localhost:8000/mcp"}, None),
+    ],
+)
+def test_an_entry_no_client_can_launch_is_not_called_configured(configurator, entry, problem):
+    found = configurator.entry_problem(entry)
+
+    assert (found is None) if problem is None else (problem in found)
+
+
+def test_apply_repairs_an_env_that_is_not_an_object(configurator):
+    merged = configurator.merged_entry({"command": "x", "env": True}, {"command": "uvx"})
+
+    assert merged == {"command": "uvx"}

@@ -280,6 +280,17 @@ def test_unconfigure_vscode_also_removes_the_old_mcpservers_entry(tmp_path, monk
     assert json.loads(path.read_text(encoding="utf-8")) == {"servers": {"other": {"command": "x"}}}
 
 
+def test_unconfigure_opencode_also_removes_the_old_windows_entry(tmp_path, monkeypatch):
+    new, old = tmp_path / "new.json", tmp_path / "old.json"
+    old.write_text(json.dumps({"mcp": {"qgis": {}, "other": {}}}), encoding="utf-8")
+    _only(monkeypatch, "opencode", {"path": new, "key": "mcp", "legacy_paths": [old]})
+
+    install.unconfigure_client("opencode")
+
+    assert json.loads(old.read_text(encoding="utf-8")) == {"mcp": {"other": {}}}
+    assert not new.exists()
+
+
 def test_write_json_writes_through_a_symlink_and_keeps_the_mode(tmp_path):
     real = tmp_path / "dotfiles" / "mcp.json"
     real.parent.mkdir()

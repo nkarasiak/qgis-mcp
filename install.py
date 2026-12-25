@@ -133,7 +133,15 @@ def _client_registry() -> dict[str, ClientInfo]:
         "zed": {"path": zed_cfg, "key": "context_servers"},
         "claude-code": {"print_only": True, "cli": "claude"},
         "codex": {"print_only": True, "cli": "codex"},
-        "opencode": {"path": opencode_cfg, "key": "mcp", "entry_format": "opencode"},
+        "opencode": {
+            "path": opencode_cfg,
+            "key": "mcp",
+            "entry_format": "opencode",
+            # Where earlier versions of this script wrote it on Windows.
+            "legacy_paths": (
+                [appdata / "opencode" / "config.json"] if sys.platform == "win32" else []
+            ),
+        },
         # Windows only: the steps it prints name %APPDATA% paths that do not
         # exist elsewhere, so offering it on Linux/macOS only misleads.
         **(
@@ -665,9 +673,16 @@ def unconfigure_client(client_name: str) -> None:
             print(f"  Not configured in {label}: {result.stderr.strip()}")
         return
 
-    path = Path(info["path"])
-    key = info["key"]
+    # An entry left behind may hold QGIS_MCP_TOKEN.
+    for legacy in info.get("legacy_paths", ()):
+        if Path(legacy).exists():
+            _remove_entry(Path(legacy), info)
+    _remove_entry(Path(info["path"]), info)
 
+
+def _remove_entry(path: Path, info: ClientInfo) -> None:
+    """Delete the qgis entry from the config at *path*, if it has one."""
+    key = info["key"]
     config = _read_json(path)
     # Also the keys older versions of this script wrote the entry under.
     keys = [
