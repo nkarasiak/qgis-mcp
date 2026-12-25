@@ -11,7 +11,7 @@ AI agent ←→ MCP Server (FastMCP) ←→ TCP socket ←→ QGIS Plugin (QTime
 ```
 
 1. **QGIS Plugin** (`qgis_mcp_plugin/`) - Runs inside QGIS. Non-blocking TCP socket server that processes JSON commands within QGIS's event loop.
-2. **MCP Server** (`src/qgis_mcp/server.py`) - Runs outside QGIS. Exposes QGIS operations as MCP tools via [FastMCP](https://gofastmcp.com/).
+2. **MCP Server** (`src/qgis_mcp/server.py`) - Runs outside QGIS. Exposes QGIS operations as MCP tools via FastMCP, from the official [MCP Python SDK](https://github.com/modelcontextprotocol/python-sdk).
 
 ## Installation
 
@@ -21,9 +21,13 @@ No clone needed. Requires QGIS 3.28+ and [uv](https://docs.astral.sh/uv/getting-
 
 In QGIS: `Plugins` > `Manage and Install Plugins` > search **QGIS MCP** > Install.
 
-Restart QGIS and click **Start Server** in the QGIS MCP dock widget.
+Then click the **QGIS MCP** button in the Plugins toolbar (or `Plugins` > `QGIS MCP` > `Run MCP`). It turns green while the server runs; click it again to stop. The arrow beside it holds the port, **Auto-start on startup** and **Configure…**.
 
 ### 2. Connect your coding agent
+
+Easiest: `Plugins` > `QGIS MCP` > `MCP Setup Configurator`, pick your client, then **Apply Config** (or copy what it shows). It uses the MCP server release that matches your plugin.
+
+Or set it up by hand:
 
 <details>
 <summary>Claude Code</summary>
@@ -36,7 +40,7 @@ Scope reference:
 
 | Flag | Stored in | Visible to |
 |------|-----------|-----------|
-| `-s local` (default) | `.mcp.json` (gitignored) | You, this project |
+| `-s local` (default) | `~/.claude.json`, under the project's path | You, this project |
 | `-s project` | `.mcp.json` (committed) | Whole team, this project |
 | `-s user` | `~/.claude.json` | You, every project |
 
@@ -153,25 +157,6 @@ Add to `~/.lmstudio/mcp.json` (`%USERPROFILE%\.lmstudio\mcp.json` on Windows):
 </details>
 
 <details>
-<summary>opencode</summary>
-
-Add to `opencode.json` at your project root:
-
-```json
-{
-  "mcp": {
-    "qgis": {
-      "type": "local",
-      "command": ["uvx", "--from", "https://github.com/nkarasiak/qgis-mcp/archive/refs/heads/main.zip", "qgis-mcp-server"],
-      "enabled": true
-    }
-  }
-}
-```
-
-</details>
-
-<details>
 <summary>Hermes desktop app (Windows)</summary>
 
 Hermes stores MCP servers in `config.yaml` under an `mcpServers` block. A standalone `mcp.json` is **ignored**. You also need a small `.bat` launcher - running `uvx` directly inside Hermes causes a venv conflict (`ModuleNotFoundError: No module named 'pydantic_core._pydantic_core'`).
@@ -210,18 +195,9 @@ For the full guide see [`docs/agent-integration.md`](docs/agent-integration.md).
 </details>
 
 <details>
-<summary>Nous / Hermes-style agents and other MCP-compatible clients (opencode, …)</summary>
+<summary>opencode</summary>
 
-**opencode** (which runs Nous/Hermes and other models) is supported directly by the installer:
-
-```bash
-python install.py --non-interactive --clients opencode
-```
-
-This writes the correct config block to `~/.config/opencode/config.json`
-(`%APPDATA%\opencode\config.json` on Windows).
-
-To configure manually, add to your `opencode.json` or global opencode config:
+Add to `opencode.json` at your project root, or to your global opencode config:
 
 ```json
 {
@@ -229,55 +205,27 @@ To configure manually, add to your `opencode.json` or global opencode config:
   "mcp": {
     "qgis": {
       "type": "local",
-      "command": [
-        "uvx",
-        "--from", "https://github.com/nkarasiak/qgis-mcp/archive/refs/heads/main.zip",
-        "qgis-mcp-server"
-      ]
+      "command": ["uvx", "--from", "https://github.com/nkarasiak/qgis-mcp/archive/refs/heads/main.zip", "qgis-mcp-server"],
+      "enabled": true
     }
   }
 }
 ```
-
-Any other agent or client that supports the MCP stdio transport can also use this server.
-Generic config (exact key names vary by client - see your agent's docs):
-
-```json
-{
-  "mcpServers": {
-    "qgis": {
-      "command": "uvx",
-      "args": [
-        "--from", "https://github.com/nkarasiak/qgis-mcp/archive/refs/heads/main.zip",
-        "qgis-mcp-server"
-      ]
-    }
-  }
-}
-```
-
-After starting the agent, verify by asking it to call the `ping` tool - it
-should return `{"pong": true}` when the QGIS plugin is running.
-
-For a full setup guide, troubleshooting steps, and compound-tool mode configuration see
-[`docs/agent-integration.md`](docs/agent-integration.md).
 
 </details>
 
 <details>
-<summary>Claude Desktop, Cursor, VS Code, Windsurf, and others</summary>
+<summary>VS Code</summary>
 
-Add to your client's MCP config file:
+Add to `.vscode/mcp.json` in your project. The key is `servers`; VS Code ignores `mcpServers`.
 
 ```json
 {
-  "mcpServers": {
+  "servers": {
     "qgis": {
+      "type": "stdio",
       "command": "uvx",
-      "args": [
-        "--from", "https://github.com/nkarasiak/qgis-mcp/archive/refs/heads/main.zip",
-        "qgis-mcp-server"
-      ]
+      "args": ["--from", "https://github.com/nkarasiak/qgis-mcp/archive/refs/heads/main.zip", "qgis-mcp-server"]
     }
   }
 }
@@ -285,9 +233,31 @@ Add to your client's MCP config file:
 
 </details>
 
+<details>
+<summary>Claude Desktop, Cursor, Windsurf, Zed and other MCP clients</summary>
+
+Add to your client's MCP config file. Zed uses `context_servers` instead of `mcpServers`; other clients may name it differently too.
+
+```json
+{
+  "mcpServers": {
+    "qgis": {
+      "command": "uvx",
+      "args": ["--from", "https://github.com/nkarasiak/qgis-mcp/archive/refs/heads/main.zip", "qgis-mcp-server"]
+    }
+  }
+}
+```
+
+[`docs/agent-integration.md`](docs/agent-integration.md) lists each client's config file, and covers Nous/Hermes-style agents and troubleshooting.
+
+</details>
+
+To check the connection, ask your agent to call the `ping` tool: it returns `{"pong": true}` when the plugin's server is running.
+
 ## Usage
 
-1. **Start the plugin** - In QGIS, click the MCP toolbar button (or `Plugins` > `QGIS MCP`) and click "Start Server"
+1. **Start the server** - In QGIS, click the QGIS MCP toolbar button (or `Plugins` > `QGIS MCP` > `Run MCP`)
 2. **Talk to your agent** - The MCP tools appear automatically. Ask the agent to work with your QGIS project.
 
 ### Example prompt
@@ -296,10 +266,10 @@ Add to your client's MCP config file:
 You have access to QGIS tools. Do the following:
 1. Ping to check the connection
 2. Create a new project and save it at "/tmp/my_project.qgz"
-3. Load the vector layer "world_map.gpkg" available in Qgis ("resources/data/world_map.gpkg")
+3. Load the vector layer "world_map.gpkg" that ships with QGIS ("resources/data/world_map.gpkg")
 4. Filter "USA" from the field "adm0_a3"
-6. Render the map and show me the result
-7. Save the project
+5. Render the map and show me the result
+6. Save the project
 ```
 
 ## Updating
@@ -308,14 +278,14 @@ The plugin (inside QGIS) and the MCP server (outside QGIS) must stay in sync - a
 
 | Component | Remote install | Local install (`git clone`) |
 |-----------|---------------|----------------------------|
-| **QGIS plugin** | `Plugins` > `Manage and Install Plugins` > Update | Same - Plugin Manager picks up the new version from QGIS Hub |
+| **QGIS plugin** | `Plugins` > `Manage and Install Plugins` > Update | `git pull` (the installer links the plugin folder to your clone), then restart QGIS |
 | **MCP server** | uvx caches the downloaded archive - force an update with `uvx --refresh-package qgis-mcp --from https://github.com/nkarasiak/qgis-mcp/archive/refs/heads/main.zip qgis-mcp-server`, then restart your MCP client | `git pull` then restart the MCP server process |
 
 To auto-update instead, add `--refresh-package qgis-mcp` before `--from` in the configs above: uvx then re-resolves this package from GitHub on every launch. **Warning:** this requires network at launch - the MCP server fails to start when offline - and adds ~1–3s to startup. The plain configs above use the cached version and work offline.
 
 The plugin's **Setup & Configurator** writes a different archive: the release tag matching the plugin (`.../archive/refs/tags/v<version>.zip`), so **Apply Config** installs the server that goes with the plugin you have. After updating the plugin, click Apply again to move the server to the new release. Its **Always pull latest server from GitHub** box writes the `main` archive with `--refresh-package` instead.
 
-After updating the plugin, click **Stop / Start** in the QGIS MCP dock widget (or reload via `Plugins` > `QGIS MCP` > `Reload Plugin`) to load the new code without restarting QGIS.
+The Plugin Manager reloads the plugin when it updates it, which stops the server: if the toolbar button is no longer green, click it. Stopping and starting the server does not load new code by itself.
 
 ## Tools (126)
 
@@ -340,7 +310,7 @@ After updating the plugin, click **Stop / Start** in the QGIS MCP dock widget (o
 | **Plugins** | `list_plugins`, `get_plugin_info`, `reload_plugin` |
 | **System** | `ping`, `diagnose`, `list_qgis_instances`, `get_qgis_info`, `get_raster_info`, `get_message_log`, `execute_code`, `batch_commands`, `validate_expression`, `get_project_variables`, `set_project_variable`, `get_setting`, `set_setting`, `transform_coordinates` |
 
-All tools are async with human-readable titles and annotations (`readOnly`, `destructive`, `idempotent`). Destructive tools rely on your client's own confirmation gate, which reads the `destructive` annotation; set `QGIS_MCP_AUTO_CONFIRM=0` to have the server elicit a second confirmation as well (this needs a client that supports MCP elicitation). Long-running tools report progress via MCP logging.
+All tools are async with human-readable titles. Read-only, destructive and idempotent tools carry the matching MCP annotation. Destructive tools rely on your client's own confirmation gate, which reads the `destructive` annotation; set `QGIS_MCP_AUTO_CONFIRM=0` to have the server elicit a second confirmation as well (this needs a client that supports MCP elicitation). Long-running tools report progress via MCP logging.
 
 ### Compound tool mode
 
@@ -356,7 +326,7 @@ QGIS_MCP_TOOL_MODE=compound uv run --no-sync src/qgis_mcp/server.py
 
 Omit `params` for actions that take none (`{"action": "ping"}`).
 
-Groups: `system`, `project`, `layer`, `features`, `selection`, `style`, `canvas`, `render`, `processing`, `code`, `batch`, `layer_tree`, `plugins`, `variables`, `settings`, `expression`, `query`, `transform`, `message_log`, `layer_property`, `field`, `analysis`, `bookmarks`, `map_themes`, `active_layer`.
+Groups: `system`, `project`, `layer`, `features`, `selection`, `style`, `canvas`, `render`, `processing`, `code`, `batch`, `layer_tree`, `plugins`, `variables`, `settings`, `expression`, `query`, `transform`, `message_log`, `layer_property`, `field`, `analysis`, `bookmarks`, `map_themes`, `active_layer`, `editing`, `connection`.
 
 ## Configuration
 
@@ -367,19 +337,23 @@ Groups: `system`, `project`, `layer`, `features`, `selection`, `style`, `canvas`
 | `QGIS_MCP_INSTANCES` | _(unset)_ | Address several running QGIS windows from one server. See [Multiple QGIS instances](#multiple-qgis-instances). |
 | `QGIS_MCP_TOKEN` | _(unset)_ | Optional shared secret. When set, the plugin rejects any command without a matching token. See [Authentication](#authentication). |
 | `QGIS_MCP_TRANSPORT` | `stdio` | MCP transport: `stdio` or `streamable-http` |
+| `QGIS_MCP_HTTP_TOKEN` | _(unset)_ | Bearer token clients of the `streamable-http` endpoint must send. See [Authentication](#authentication). |
 | `QGIS_MCP_LOG_FILE` | `~/.local/share/qgis-mcp/server.log` | Log file path (empty to disable) |
 | `QGIS_MCP_LOG_LEVEL` | `INFO` | File log level |
 | `QGIS_MCP_TOOL_MODE` | `granular` | `granular` (126 tools) or `compound` (27 grouped) |
 | `QGIS_MCP_AUTO_CONFIRM` | on | Confirmation elicitation on destructive tools (`execute_code`, `remove_layer`, `delete_features`, `update_features`, `field_calculator`, `load_project`, ...) is skipped by default: your client already asks before running them, so it was a second prompt for the same call. Set to `0`/`false`/`no`/`off` to elicit anyway - worth it only for a client that runs tools unattended. The client must support MCP elicitation: if it does not, or its prompt fails, these tools refuse to run. They are also refused inside `batch_commands` while this is off. |
+| `QGIS_MCP_MODE` | _(unset)_ | `restricted` allows only read-only commands. See [Restricted mode](#restricted-mode). |
+| `QGIS_MCP_ALLOW`, `QGIS_MCP_DENY` | _(unset)_ | Commands to add to or remove from what restricted mode allows. |
+| `QGIS_MCP_REQUIRE_TOKEN` | _(unset)_ | `1`/`true`/`yes`/`on`: refuse to start without `QGIS_MCP_TOKEN`, even on `localhost`. Set it for QGIS and for the MCP server. |
 | `QGIS_MCP_MAX_ROWS` | _(unset)_ | Set in QGIS's environment: the most rows one call may return (`get_layer_features`, `get_unique_values`, `identify_features`, `execute_sql`, `execute_connection_sql`). A larger `limit`, or `-1`, is refused rather than trimmed; a call that does not say gets the cap. |
 | `QGIS_MCP_MAX_IMAGE_SIDE` | _(unset)_ | Set in QGIS's environment: the largest `width` or `height` `render_map` may return, in pixels. Same rule: larger is refused, unspecified gets the cap. |
-| `QGIS_MCP_AUDIT_LOG` | _(unset)_ | Set in QGIS's environment to a file path: the plugin appends one JSON line per command (time, command name, outcome, duration in ms), including calls from other socket clients and each command inside a batch. No parameters or results, so the file holds no project data; a name that is not a plugin command is recorded as `<unknown>`, so a client cannot write its own text there either. Rotated to `<path>.1` past 5 MB. |
+| `QGIS_MCP_AUDIT_LOG` | _(unset)_ | Set in QGIS's environment to a file path: the plugin appends one JSON line per command (time, command name, outcome, duration in ms), including calls from other socket clients and each command inside a batch. No parameters or results, so the file holds no project data; a name that is not a plugin command is recorded as `<unknown>`, so a client cannot write its own text there either. Rotated past 5 MB, keeping the last five files (`<path>.1` is the newest). |
 
 ### Authentication
 
 By default the socket has **no authentication** - it binds to `localhost` only, but any process on the machine that can reach the port can drive QGIS (including `execute_code`, which runs arbitrary PyQGIS). For shared or multi-user machines, set a shared secret so only callers that know it can connect:
 
-1. Set `QGIS_MCP_TOKEN` in the **environment QGIS runs in** (so the plugin enforces it), then Stop/Start the server in the dock. The QGIS log shows `Token authentication ENABLED`.
+1. Set `QGIS_MCP_TOKEN` in the **environment QGIS runs in** (so the plugin enforces it), then start QGIS and the server. The QGIS log shows `Token authentication ENABLED`.
 2. Set the **same** value in the MCP server's environment - add it to the `env` block of your MCP client config:
 
    ```json
@@ -397,6 +371,16 @@ By default the socket has **no authentication** - it binds to `localhost` only, 
 The token is compared in constant time. When `QGIS_MCP_TOKEN` is unset (the default), behaviour is unchanged. This raises the bar against other local users/processes; a process running as the same user can still read the token from your config, so it is not a sandbox.
 
 One exception: binding the plugin to a **non-loopback address** requires a token. Exposing arbitrary PyQGIS execution to the network without authentication is not a state you should be able to reach by accident, so the plugin refuses to start on such an address until `QGIS_MCP_TOKEN` is set (in QGIS and in the MCP server).
+
+With `QGIS_MCP_TRANSPORT=streamable-http`, anyone who can reach the HTTP endpoint can drive QGIS too. Set `QGIS_MCP_HTTP_TOKEN` so that it only answers requests carrying `Authorization: Bearer <token>`. When a socket token is set or required, the server does not start without it.
+
+### Restricted mode
+
+To let an agent look but not change anything, set `QGIS_MCP_MODE=restricted` **both** where QGIS is launched (the plugin enforces it) and in the MCP server's `env` block (it hides the refused tools). It needs `QGIS_MCP_TOKEN` in both places as well.
+
+- `QGIS_MCP_ALLOW` adds commands to the read-only set and `QGIS_MCP_DENY` removes them, as comma-separated names (e.g. `QGIS_MCP_ALLOW=add_vector_layer,zoom_to_layer`).
+- `QGIS_MCP_ALLOW=*` allows every command, so `QGIS_MCP_DENY` alone says what is refused. It works by command name: other commands with a similar effect stay allowed, `execute_code` above all, which can do anything.
+- Not supported with `QGIS_MCP_TOOL_MODE=compound`.
 
 ### Multiple QGIS instances
 
@@ -434,16 +418,16 @@ python install.py   # symlinks plugin + configures your MCP client
 
 `install.py` options: `--clients claude-desktop,cursor`, `--remote` (uvx instead of uv run), `--profile myprofile`, `--uninstall`.
 
-Known client names: `claude-desktop`, `cursor`, `vscode`, `windsurf`, `zed`, `claude-code`, `codex`, `opencode`, `hermes`, `kimi`, `gemini`, `qwen`, `copilot-cli`, `lmstudio`.
+Known client names: `claude-desktop`, `cursor`, `vscode`, `windsurf`, `zed`, `claude-code`, `codex`, `opencode`, `hermes`, `kimi`, `gemini`, `qwen`, `copilot-cli`, `lmstudio` (`hermes` on Windows only).
 
 > **Windows (Microsoft Store / MSIX Claude Desktop):** `install.py` uses `--directory` instead of `cwd` in generated configs. This is required for Store-installed Claude Desktop, which runs MCP servers in an MSIX sandbox that silently drops `cwd`. If you configure manually, use `uv --directory "/path/to/qgis-mcp" run --no-sync src/qgis_mcp/server.py` - this works on both MSIX and standalone installs. You can identify a Store install when the config file is under `%LOCALAPPDATA%\Packages\Claude_<id>\LocalCache\Roaming\Claude\` instead of `%APPDATA%\Claude\`.
 
 ```bash
 # Unit tests (no QGIS needed - mocked socket)
-uv run --no-sync pytest tests/test_mcp_tools.py -v
+uv run --no-sync pytest tests/ --ignore=tests/test_qgis_live.py --ignore=tests/test_stress.py --ignore=tests/test_tdd.py -v
 
 # Integration tests (requires QGIS plugin running)
-uv run --no-sync pytest tests/test_qgis_live.py -v
+uv run --no-sync pytest tests/test_qgis_live.py tests/test_stress.py tests/test_tdd.py -v
 ```
 
 ## Contributors

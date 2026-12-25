@@ -21,7 +21,7 @@ can use QGIS MCP.
 
 1. **QGIS 3.28+** installed with the **QGIS MCP plugin** enabled:
    - `Plugins` › `Manage and Install Plugins` › search **QGIS MCP** › Install.
-   - Restart QGIS, then open the QGIS MCP dock widget and click **Start Server**.
+   - Click the **QGIS MCP** button in the Plugins toolbar (or `Plugins` › `QGIS MCP` › `Run MCP`); it turns green while the server runs.
    - The plugin listens on `localhost:9876` by default.
 
 2. **[uv](https://docs.astral.sh/uv/getting-started/installation/)** - the Python package
@@ -145,7 +145,7 @@ by asking the agent:
 List the available MCP tools for QGIS.
 ```
 
-You should see 125 tools (e.g. `ping`, `get_layers`, `render_map`, …).
+You should see more than 100 tools (e.g. `ping`, `get_layers`, `render_map`, …).
 
 ### Step 3 - Check the connection
 
@@ -249,7 +249,7 @@ to get the full bat-file content and YAML snippet pre-filled with your local pat
 | `QGIS_MCP_TRANSPORT` | `stdio` | MCP transport: `stdio` or `streamable-http` |
 | `QGIS_MCP_LOG_FILE` | `~/.local/share/qgis-mcp/server.log` | Log file path (empty to disable) |
 | `QGIS_MCP_LOG_LEVEL` | `INFO` | File log level (`DEBUG`, `INFO`, `WARNING`, `ERROR`) |
-| `QGIS_MCP_TOOL_MODE` | `granular` | `granular` (125 tools) or `compound` (27 grouped tools) |
+| `QGIS_MCP_TOOL_MODE` | `granular` | `granular` (one tool per command) or `compound` (27 grouped tools) |
 
 ---
 
@@ -299,7 +299,7 @@ in `QGIS_MCP_INSTANCES`:
 
 ### "No response from QGIS" / connection refused
 
-- Confirm QGIS is open and the QGIS MCP dock widget shows **Server running**.
+- Confirm QGIS is open and the QGIS MCP toolbar button is green.
 - Check the port: the plugin defaults to `9876`.  Override with `QGIS_MCP_PORT` if you
   changed it in the plugin settings.
 - On macOS/Linux run `ss -tlnp | grep 9876` (or `netstat -an | grep 9876`) to confirm the
@@ -331,7 +331,7 @@ If the agent cannot spawn subprocesses but can make HTTP requests, set
 
 ## Compound tool mode
 
-If your agent has a limited context window or struggles with 104 separate tool schemas,
+If your agent has a limited context window or struggles with more than 100 separate tool schemas,
 enable compound tool mode to reduce the tool count to 27 grouped tools (no loss of
 functionality - every granular command is reachable through an action):
 
@@ -369,4 +369,4 @@ Omit `params` entirely for actions that take none (`{"action": "ping"}`).  Each 
 description lists the accepted keys per action.
 
 The groups are:
-`system`, `project`, `layer`, `features`, `selection`, `style`, `canvas`, `render`, `processing`, `code`, `batch`, `layer_tree`, `plugins`, `variables`, `settings`, `expression`, `query`, `transform`, `message_log`, `layer_property`, `field`, `analysis`, `bookmarks`, `map_themes`, `active_layer`.
+`system`, `project`, `layer`, `features`, `selection`, `style`, `canvas`, `render`, `processing`, `code`, `batch`, `layer_tree`, `plugins`, `variables`, `settings`, `expression`, `query`, `transform`, `message_log`, `layer_property`, `field`, `analysis`, `bookmarks`, `map_themes`, `active_layer`, `editing`, `connection`.
