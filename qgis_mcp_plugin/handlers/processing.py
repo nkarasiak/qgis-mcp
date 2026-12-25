@@ -1379,7 +1379,10 @@ class ProcessingHandlers:
         node = QgsRasterCalcNode.parseRasterCalcString(expression, "")
         if node is None:
             raise CommandError(f"Invalid raster calculator expression: {expression}")
-        refs = list(dict.fromkeys(node.cleanRasterReferences()))
+        # Not cleanRasterReferences(): it also drops backslashes, which the calculator
+        # keeps. toString() gives the ref as the calculator reads it, in quotes.
+        nodes = node.findNodes(QgsRasterCalcNode.tRasterRef)
+        refs = list(dict.fromkeys(n.toString()[1:-1] for n in nodes))
         unknown = [r for r in refs if r not in layers_by_ref]
         if unknown:
             raise CommandError(
