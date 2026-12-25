@@ -6,6 +6,8 @@ from the libpq service file (pg_service.conf), or both, never from a password.
 """
 
 import contextlib
+import os
+import re
 from typing import ClassVar
 
 from qgis.core import (
@@ -309,7 +311,10 @@ class ConnectionHandlers:
                     options.primaryKeyColumns = [primary_key]
                 layer = conn.createSqlVectorLayer(options)
             elif table:
-                uri = conn.tableUri(schema or "", table)
+                try:
+                    uri = conn.tableUri(schema or "", table)
+                except QgsProviderConnectionException as e:
+                    raise CommandError(f"No table {table!r} in {connection!r}: {e}") from e
                 if conn.providerKey() != "ogr":
                     # tableUri() names no geometry column, which the postgres provider
                     # reads as a geometryless table (#53). OGR uris are file paths.
@@ -328,8 +333,8 @@ class ConnectionHandlers:
 
         if layer is None or not layer.isValid():
             target = f"query {sql!r}" if sql else f"table {table!r}"
-            error = layer.dataProvider().error().summary() if layer else ""
-            raise CommandError(f"Failed to load {target} from {connection!r}: {error}")
+            error = self._load_error(layer) if layer else ""
+            raise CommandError(f"Failed to load {target} from {connection!r}{error}")
 
         QgsProject.instance().addMapLayer(layer)
         return {
@@ -356,6 +361,12 @@ class ConnectionHandlers:
             raise CommandError(
                 f"Table {table!r} already exists in {connection!r}; "
                 "pass overwrite=true to replace it"
+            )
+
+        if exists and self._reads_table(layer, conn, schema, table):
+            raise CommandError(
+                f"'{layer.name()}' is read from table {table!r} itself, and replacing the "
+                "table would empty it first; write to another table"
             )
 
         if provider_key == "ogr":
@@ -387,6 +398,36 @@ class ConnectionHandlers:
             "table": table,
             "features": layer.featureCount(),
         }
+
+    @staticmethod
+    def _reads_table(layer, conn, schema, table):
+        """Whether *layer* takes its features from *table* of *conn*."""
+        if layer.providerType() != conn.providerKey():
+            return False
+        if layer.providerType() == "ogr":
+            path, _, options = layer.source().partition("|")
+            container = conn.uri().split("|", 1)[0]
+            if not (os.path.exists(path) and os.path.exists(container)):
+                return False
+            if not os.path.samefile(path, container):
+                return False
+            named = re.search(r"(?:^|\|)layername=([^|]*)", options)
+            if named:
+                return named.group(1) == table
+            # A query layer holds its SQL here. Without either, OGR reads the
+            # first table, whichever that is.
+            return "subset=" not in options or table in options
+        mine, theirs = QgsDataSourceUri(layer.source()), QgsDataSourceUri(conn.uri())
+        same_database = all(
+            getattr(mine, part)() == getattr(theirs, part)()
+            for part in ("host", "port", "database", "service")
+        )
+        # A query layer holds its SQL as the table; one naming the table counts.
+        return (
+            same_database
+            and table in mine.table()
+            and (not schema or not mine.schema() or mine.schema() == schema)
+        )
 
     @command
     def execute_connection_sql(self, provider, connection, sql, limit=100, **kwargs):

@@ -63,6 +63,21 @@ class StyleHandlers:
         return ramp
 
     @staticmethod
+    def _default_symbol(layer):
+        """A default symbol for *layer*, or raise for a table without geometry."""
+        symbol = QgsSymbol.defaultSymbol(layer.geometryType())
+        if symbol is None:
+            raise CommandError(f"'{layer.name()}' has no geometry, so it cannot be styled")
+        return symbol
+
+    @staticmethod
+    def _class_count(classes):
+        """*classes* as a whole number above 0, or raise."""
+        if int(classes) < 1:
+            raise CommandError(f"classes must be 1 or more, got {classes}")
+        return int(classes)
+
+    @staticmethod
     def _field_index(layer, field, style_type):
         """Index of *field* on *layer*, or raise - both classified styles need it."""
         if not field:
@@ -83,7 +98,7 @@ class StyleHandlers:
 
     @staticmethod
     def _style_single(layer, field, classes, color_ramp):
-        return QgsSingleSymbolRenderer(QgsSymbol.defaultSymbol(layer.geometryType()))
+        return QgsSingleSymbolRenderer(StyleHandlers._default_symbol(layer))
 
     @classmethod
     def _style_categorized(cls, layer, field, classes, color_ramp):
@@ -96,7 +111,7 @@ class StyleHandlers:
         categories = []
         n = max(len(unique_values) - 1, 1)
         for i, value in enumerate(unique_values):
-            symbol = QgsSymbol.defaultSymbol(layer.geometryType())
+            symbol = cls._default_symbol(layer)
             symbol.setColor(ramp.color(i / n))
             label = str(value) if value is not None else "NULL"
             categories.append(QgsRendererCategory(value, symbol, label))
@@ -104,12 +119,14 @@ class StyleHandlers:
 
     @classmethod
     def _style_graduated(cls, layer, field, classes, color_ramp):
-        cls._field_index(layer, field, "graduated")
+        idx = cls._field_index(layer, field, "graduated")
+        if not layer.fields().at(idx).isNumeric():
+            raise CommandError(f"graduated needs a numeric field; use categorized for '{field}'")
         renderer = QgsGraduatedSymbolRenderer(field)
-        renderer.setSourceSymbol(QgsSymbol.defaultSymbol(layer.geometryType()).clone())
+        renderer.setSourceSymbol(cls._default_symbol(layer))
         renderer.setSourceColorRamp(cls._color_ramp(color_ramp))
         renderer.setClassificationMethod(QgsClassificationEqualInterval())
-        renderer.updateClasses(layer, classes)
+        renderer.updateClasses(layer, cls._class_count(classes))
         return renderer
 
     @command
@@ -118,6 +135,7 @@ class StyleHandlers:
     ):
         layer = self._get_vector_layer(layer_id)
         builder = self._pick(self._VECTOR_STYLES, style_type, "style_type")
+        self._default_symbol(layer)  # refuse a table, whichever the style
         layer.setRenderer(getattr(self, builder)(layer, field, classes, color_ramp))
 
         layer.triggerRepaint()
@@ -150,12 +168,15 @@ class StyleHandlers:
 
     def _band_range(self, provider, band, min_value, max_value):
         """Resolve a band's min/max, falling back to its statistics."""
-        if min_value is not None and max_value is not None:
-            return float(min_value), float(max_value)
-        stats = provider.bandStatistics(band, RASTER_STATS_ALL)
-        lo = stats.minimumValue if min_value is None else float(min_value)
-        hi = stats.maximumValue if max_value is None else float(max_value)
-        return float(lo), float(hi)
+        lo, hi = min_value, max_value
+        if lo is None or hi is None:
+            stats = provider.bandStatistics(band, RASTER_STATS_ALL)
+            lo = stats.minimumValue if lo is None else lo
+            hi = stats.maximumValue if hi is None else hi
+        lo, hi = float(lo), float(hi)
+        if lo > hi:
+            raise CommandError(f"min_value {lo:g} is above max_value {hi:g} (band {band})")
+        return lo, hi
 
     # style_type -> renderer builder. Each takes the provider, a band-range
     # checker and the styling options, and returns (renderer, applied) - what
@@ -181,7 +202,7 @@ class StyleHandlers:
     def _raster_pseudocolor(self, provider, check_band, opts):
         band = check_band(opts["band"], "band")
         lo, hi = self._band_range(provider, band, opts["min_value"], opts["max_value"])
-        classes = int(opts["classes"])
+        classes = self._class_count(opts["classes"])
         shader_fn = QgsColorRampShader(
             lo,
             hi,

@@ -5,10 +5,11 @@ Layer *content* (features, fields, expressions) lives in ``features``; layer
 """
 
 import fnmatch
-import math
 import os
+import re
 import tempfile
 from typing import ClassVar
+from urllib.parse import quote
 
 from qgis.core import (
     QgsCoordinateReferenceSystem,
@@ -21,7 +22,6 @@ from qgis.core import (
     QgsVectorLayer,
     QgsVectorLayerJoinInfo,
 )
-from qgis.PyQt.QtGui import QColor
 from qgis.PyQt.QtXml import QDomDocument
 
 from ..compat import (
@@ -53,6 +53,22 @@ def _to_bool(value):
     if text in _FALSE:
         return False
     raise CommandError(f"Not a boolean: {value!r}. Use true or false")
+
+
+def _opacity(value):
+    """An opacity from 0 to 1; QGIS stores 50 as given."""
+    opacity = float(value)
+    if not 0 <= opacity <= 1:
+        raise CommandError(f"opacity must be from 0 to 1, got {value}")
+    return opacity
+
+
+# Options QGIS itself takes after an XYZ url ("...png&zmax=19&zmin=0"). Any other
+# "&name=" belongs to the url.
+_XYZ_OPTION = (
+    r"(?:zmin|zmax|referer|authcfg|username|password|tilePixelRatio|interpretation"
+    r"|http-header:[^=&]*)="
+)
 
 
 class LayerHandlers:
@@ -90,15 +106,22 @@ class LayerHandlers:
     @command
     def add_vector_layer(self, path, name=None, provider="ogr", **kwargs):
         layer = self._add_layer(path, name, provider, QgsVectorLayer, "Vector")
-        return self._with_crs(
-            layer,
-            {
-                "id": layer.id(),
-                "name": layer.name(),
-                "type": self._get_layer_type(layer),
-                "feature_count": layer.featureCount(),
-            },
-        )
+        response = {
+            "id": layer.id(),
+            "name": layer.name(),
+            "type": self._get_layer_type(layer),
+            "feature_count": layer.featureCount(),
+        }
+        if provider == "ogr" and "|" not in path and os.path.isfile(path):
+            # OGR opens the first layer of a file that holds several.
+            names = self._sublayer_names(path)
+            if len(names) > 1:
+                response["file_layers"] = names
+                response["note"] = (
+                    f"The file holds {len(names)} layers and the first was loaded; "
+                    "add another with path '<file>|layername=<name>'"
+                )
+        return self._with_crs(layer, response)
 
     @command
     def add_raster_layer(self, path, name=None, provider="gdal", **kwargs):
@@ -119,7 +142,9 @@ class LayerHandlers:
         project = QgsProject.instance()
         all_layers = list(project.mapLayers().items())
         total_count = len(all_layers)
-        page_end = offset + limit
+        if offset < 0:
+            raise CommandError(f"offset must be 0 or more, got {offset}")
+        page_end = offset + limit if limit >= 0 else None  # -1: all of them
         page = all_layers[offset:page_end]
 
         layers = []
@@ -153,7 +178,10 @@ class LayerHandlers:
 
     @command
     def zoom_to_layer(self, layer_id, **kwargs):
-        self.iface.setActiveLayer(self._layer(layer_id))
+        layer = self._layer(layer_id)
+        if self._extent_dict(layer.extent())["xmin"] is None:
+            raise CommandError(f"'{layer.name()}' has no features, so no extent to zoom to")
+        self.iface.setActiveLayer(layer)
         self.iface.zoomToActiveLayer()
         return {"ok": True}
 
@@ -166,7 +194,10 @@ class LayerHandlers:
 
         tree_layer.setItemVisibilityChecked(visible)
         # Phase 1B: Stripped layer_id, return only visible state
-        return {"visible": visible}
+        response = {"visible": visible}
+        if visible and not tree_layer.isVisible():
+            response["warning"] = "The layer is in a hidden group, so the map does not show it"
+        return response
 
     @command
     def get_raster_info(self, layer_id, **kwargs):
@@ -194,14 +225,16 @@ class LayerHandlers:
             band_info = {"band": band}
             try:
                 stats = dp.bandStatistics(band, RASTER_STATS_ALL)
-                band_info.update(
-                    {
-                        "min": stats.minimumValue,
-                        "max": stats.maximumValue,
-                        "mean": stats.mean,
-                        "stdev": stats.stdDev,
-                    }
-                )
+                # Web tiles have none: min and max stay at their start values.
+                if stats.minimumValue <= stats.maximumValue:
+                    band_info.update(
+                        {
+                            "min": stats.minimumValue,
+                            "max": stats.maximumValue,
+                            "mean": stats.mean,
+                            "stdev": stats.stdDev,
+                        }
+                    )
             except Exception as e:
                 QgsMessageLog.logMessage(
                     f"Could not compute stats for band {band}: {e}", self.LOG_TAG, MSG_WARNING
@@ -227,19 +260,13 @@ class LayerHandlers:
     @command
     def get_layer_info(self, layer_id, **kwargs):
         layer = self._layer(layer_id)
-        extent = layer.extent()
 
         info = {
             "id": layer.id(),
             "name": layer.name(),
             "type": self._get_layer_type(layer),
             "crs": layer.crs().authid(),
-            "extent": {
-                "xmin": extent.xMinimum(),
-                "ymin": extent.yMinimum(),
-                "xmax": extent.xMaximum(),
-                "ymax": extent.yMaximum(),
-            },
+            "extent": self._extent_dict(layer.extent()),
             # A database or web source can carry its password inline.
             "source": self._redact_uri(layer.source()),
             "provider": layer.providerType(),
@@ -299,18 +326,33 @@ class LayerHandlers:
 
     @command
     def create_memory_layer(self, name, geometry_type, crs="EPSG:4326", fields=None, **kwargs):
-        field_parts = []
-        if fields:
-            for f in fields:
-                field_parts.append(f"field={f['name']}:{f['type']}")
+        layer_crs = self._parse_crs(crs) if crs else None
+        types = []
+        parts = []
+        for i, f in enumerate(fields or []):
+            if not f.get("name") or not f.get("type"):
+                raise CommandError(f"Field {i}: expected 'name' and 'type', got {f}")
+            field_type = "double" if str(f["type"]).lower() == "float" else str(f["type"])
+            types.append(field_type)
+            # Quoted, or "R&D" ends at the "&" and "x#1" at the "#".
+            parts.append(f"field={quote(str(f['name']), safe='')}:{field_type}")
 
-        uri = f"{geometry_type}?crs={crs}"
-        if field_parts:
-            uri += "&" + "&".join(field_parts)
-
+        if layer_crs is not None and layer_crs.authid():
+            parts.insert(0, f"crs={layer_crs.authid()}")
+        uri = f"{geometry_type}?{'&'.join(parts)}"
         layer = QgsVectorLayer(uri, name, "memory")
         if not layer.isValid():
             raise CommandError(f"Failed to create memory layer: {uri}")
+        for field, field_type in zip_strict(layer.fields(), types):
+            # An unknown type becomes a string field without a word.
+            base = re.split(r"[(\[]", field_type)[0].strip().lower()
+            if field.typeName() == "string" and base not in ("string", "str", "varchar"):
+                raise CommandError(
+                    f"Unknown type {field_type!r} for field '{field.name()}'. Use string, "
+                    "integer, int8, double, boolean, date, time, datetime, binary or map"
+                )
+        if layer_crs is not None:
+            layer.setCrs(layer_crs)
 
         QgsProject.instance().addMapLayer(layer)
         return {
@@ -343,6 +385,9 @@ class LayerHandlers:
         project = QgsProject.instance()
         root = project.layerTreeRoot()
         nodes = []
+        # A repeated id took the slot of another layer, which left the project.
+        if not layer_ids or len(set(layer_ids)) != len(layer_ids):
+            raise CommandError("layer_ids must name at least one layer, each of them once")
         for lid in layer_ids:
             node = root.findLayer(lid)
             if node is None:
@@ -447,7 +492,7 @@ class LayerHandlers:
     # rather than bound because the layer only exists per call; the "Supported:"
     # list in the error is now generated from the table, so it cannot go stale.
     _LAYER_PROPERTIES: ClassVar[dict] = {
-        "opacity": (float, "setOpacity"),
+        "opacity": (_opacity, "setOpacity"),
         "name": (str, "setName"),
         "scale_visibility": (_to_bool, "setScaleBasedVisibility"),
         "min_scale": (float, "setMinimumScale"),
@@ -468,28 +513,10 @@ class LayerHandlers:
     @command
     def get_layer_extent(self, layer_id, **kwargs):
         layer = self._layer(layer_id)
-        extent = layer.extent()
-        # A layer with no features has a null extent whose bounds are NaN;
-        # report it explicitly instead of leaking NaN to the client. Test the
-        # bounds themselves - QgsRectangle.isEmpty() is also true for the
-        # zero-area extent of a single-point layer, which is a real extent.
-        bounds = (extent.xMinimum(), extent.yMinimum(), extent.xMaximum(), extent.yMaximum())
-        if extent.isNull() or not all(math.isfinite(b) for b in bounds):
-            return {
-                "xmin": None,
-                "ymin": None,
-                "xmax": None,
-                "ymax": None,
-                "crs": layer.crs().authid(),
-                "empty": True,
-            }
-        return {
-            "xmin": extent.xMinimum(),
-            "ymin": extent.yMinimum(),
-            "xmax": extent.xMaximum(),
-            "ymax": extent.yMaximum(),
-            "crs": layer.crs().authid(),
-        }
+        result = {**self._extent_dict(layer.extent()), "crs": layer.crs().authid()}
+        if result["xmin"] is None:
+            result["empty"] = True
+        return result
 
     @command
     def get_active_layer(self, **kwargs):
@@ -543,23 +570,38 @@ class LayerHandlers:
             layer.triggerRepaint()
             return {"ok": True, "layer_id": layer_id, "enabled": False}
 
-        settings = QgsPalLayerSettings()
+        # Start from the labels the layer has: changing the font size alone used
+        # to drop the field, and with it every label.
+        labeling = layer.labeling()
+        if labeling is not None and labeling.type() == "simple":
+            settings = QgsPalLayerSettings(labeling.settings())
+        else:
+            settings = QgsPalLayerSettings()
         if field_name:
+            if layer.fields().indexOf(field_name) < 0:
+                raise CommandError(f"Field not found: {field_name}")
             settings.fieldName = field_name
             settings.isExpression = False
+        if not settings.fieldName:
+            raise CommandError("field_name is required: the layer has no labels to change")
 
-        text_format = QgsTextFormat()
+        text_format = QgsTextFormat(settings.format())
         if font_size:
             text_format.setSize(font_size)
         if color:
-            text_format.setColor(QColor(color))
+            text_format.setColor(self._parse_color(color))
         settings.setFormat(text_format)
 
         labeling = QgsVectorLayerSimpleLabeling(settings)
         layer.setLabeling(labeling)
         layer.setLabelsEnabled(True)
         layer.triggerRepaint()
-        return {"ok": True, "layer_id": layer_id, "enabled": True, "field_name": field_name}
+        return {
+            "ok": True,
+            "layer_id": layer_id,
+            "enabled": True,
+            "field_name": settings.fieldName,
+        }
 
     @command
     def get_layer_crs(self, layer_id, **kwargs):
@@ -608,6 +650,9 @@ class LayerHandlers:
 
     def _web_layer_uri(self, service, url, crs, prefix):
         """Build the provider uri, applying *crs* where the service accepts one."""
+        if service == "xyz":
+            # QGIS splits its uri on "&": "...?x={x}&y={y}&z={z}" lost y and z.
+            url = re.sub(rf"&(?!{_XYZ_OPTION})", "%26", url)
         uri = prefix + url
         if not crs:
             return uri
@@ -642,7 +687,9 @@ class LayerHandlers:
             self._WEB_SERVICES, service, "web service"
         )
         uri = self._web_layer_uri(service, url, crs, prefix)
-        layer = layer_class(uri, name or default_name, provider)
+        # A server that wants a password would open the modal credentials dialog.
+        with self._quiet_credentials():
+            layer = layer_class(uri, name or default_name, provider)
 
         if not layer.isValid():
             raise CommandError(f"Layer is not valid: {url}{self._load_error(layer)}")
@@ -767,6 +814,9 @@ class LayerHandlers:
     ):
         """Export a vector/raster layer to disk. target_crs reprojects; format by extension."""
         layer = self._layer(layer_id)
+        self._check_output_file(output_path, layer)
+        if target_crs:
+            self._parse_crs(target_crs)  # an invalid one wrote a file without a CRS
 
         if layer.type() == LAYER_VECTOR:
             src = layer

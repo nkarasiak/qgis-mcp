@@ -747,11 +747,16 @@ class FakeGeometry:
 
 @pytest.mark.parametrize(
     ("value", "expected"),
-    [(FakeGeometry(), "Point (1 2)"), (__import__("datetime").date(2024, 1, 2), "2024-01-02")],
-    ids=["geometry", "date"],
+    [
+        (FakeGeometry(), "Point (1 2)"),
+        (__import__("datetime").date(2024, 1, 2), "2024-01-02"),
+        ([1, "a", None, __import__("datetime").date(2024, 1, 2)], [1, "a", None, "2024-01-02"]),
+        ({"a": FakeGeometry()}, {"a": "Point (1 2)"}),
+        (b"\x01\xff", "01ff"),
+    ],
+    ids=["geometry", "date", "list", "map", "binary"],
 )
 def test_evaluate_expression_result_is_json_safe(server, features, monkeypatch, value, expected):
-    monkeypatch.setattr(features, "QgsGeometry", FakeGeometry)
     monkeypatch.setattr(features, "QgsExpressionContext", MagicMock)
     expression = MagicMock(
         **{"hasParserError.return_value": False, "hasEvalError.return_value": False}

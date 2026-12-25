@@ -370,6 +370,8 @@ class SystemHandlers:
 
     @command
     def get_message_log(self, level=None, tag=None, limit=100, **kwargs):
+        if limit < 0:
+            raise CommandError(f"limit must be 0 or more, got {limit}")
         entries = list(self._message_log)
         entries.reverse()  # newest first
         if level:

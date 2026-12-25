@@ -32,7 +32,7 @@ uv run --no-sync pytest tests/ --ignore=tests/test_qgis_live.py --ignore=tests/t
 
 # Run integration tests (requires QGIS plugin server running on localhost:9876;
 # QGIS_MCP_PORT=9877 targets another QGIS window instead)
-uv run --no-sync pytest tests/test_qgis_live.py -v
+uv run --no-sync pytest tests/test_qgis_live.py tests/test_live_silent_failures.py -v
 
 # Run all tests
 uv run --no-sync pytest tests/ -v

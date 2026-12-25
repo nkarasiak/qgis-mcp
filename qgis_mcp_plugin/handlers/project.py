@@ -1,5 +1,7 @@
 """Handlers for the project: load/save, CRS, variables, bookmarks, map themes."""
 
+import os
+
 from qgis.core import (
     QgsCoordinateReferenceSystem,
     QgsExpressionContextUtils,
@@ -94,6 +96,14 @@ class ProjectHandlers:
         # was planimetric. It also only ran for a saved project, so an unsaved
         # one's layers carried over into the "empty" project.
         self._refuse_while_jobs_run("create a new project")
+        # Checked first: a save that failed afterwards had already closed the
+        # open project, unsaved work included. "://" is a database project.
+        folder = os.path.dirname(os.path.abspath(path))
+        if "://" not in path and not path.startswith("geopackage:"):
+            if not os.path.isdir(folder) or not os.access(folder, os.W_OK):
+                raise CommandError(f"Cannot save a project there, no writable folder {folder}")
+            if os.path.isdir(path):
+                raise CommandError(f"{path} is a folder, not a project file")
         if not self.iface.newProject(False):
             raise CommandError("QGIS did not create a new project")
         project = QgsProject.instance()

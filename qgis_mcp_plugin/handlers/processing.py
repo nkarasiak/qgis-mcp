@@ -1432,6 +1432,7 @@ class ProcessingHandlers:
         """
         poly = self._get_vector_layer(polygon_layer)
         rast = self._get_raster_layer(raster_layer)
+        self._check_output_file(output_path, poly)
         params = {
             "INPUT": poly,
             "INPUT_RASTER": rast,
@@ -1515,6 +1516,7 @@ class ProcessingHandlers:
         """
         target = self._get_vector_layer(target_layer)
         join = self._get_vector_layer(join_layer)
+        self._check_output_file(output_path, target, join)
         params = {
             "INPUT": target,
             "JOIN": join,
