@@ -877,3 +877,22 @@ def test_identify_without_a_cap_keeps_its_per_layer_limit(identify):
     result = server.identify_features([1.0, 2.0], layer_ids=["a", "b"], limit=3)
     assert [r["count"] for r in result["results"]] == [1, 1]
     assert "truncated" not in result
+
+
+@pytest.mark.parametrize(
+    ("geometries", "expected"), [([], None), ([False], None), ([False, True], 0.0)]
+)
+def test_an_all_zero_extent_is_real_only_with_a_geometry(plugin_handlers, geometries, expected):
+    """QGIS 3.28 gives 0, 0, 0, 0 for an empty layer as well as for a point at the origin."""
+    base = plugin_handlers.base
+    layer = MagicMock()
+    layer.type.return_value = base.LAYER_VECTOR
+    layer.getFeatures.return_value = [
+        MagicMock(hasGeometry=MagicMock(return_value=has)) for has in geometries
+    ]
+    extent = layer.extent.return_value
+    extent.isNull.return_value = True
+    for bound in ("xMinimum", "yMinimum", "xMaximum", "yMaximum"):
+        getattr(extent, bound).return_value = 0.0
+
+    assert set(base.HandlerBase._extent_dict(layer).values()) == {expected}

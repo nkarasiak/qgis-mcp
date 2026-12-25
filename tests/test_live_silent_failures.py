@@ -6,6 +6,7 @@ else: lost edits, an emptied table, a file with the wrong content.
 
 import os
 import sys
+import uuid
 
 import pytest
 
@@ -132,8 +133,10 @@ def test_a_table_is_not_overwritten_with_itself(qgis, points, tmp_path):
     path = str(tmp_path / "db.gpkg")
     make_two_tables(qgis, points, path)
     saved = "m = QgsProviderRegistry.instance().providerMetadata('ogr')\n"
-    run(qgis, saved + f"m.saveConnection(m.createConnection({path!r}, {{}}), 'mcp_live')")
-    target = {"provider": "ogr", "connection": "mcp_live"}
+    # A name of its own: saving over a connection of the profile would lose it.
+    name = f"mcp_live_{uuid.uuid4().hex[:8]}"
+    run(qgis, saved + f"m.saveConnection(m.createConnection({path!r}, {{}}), {name!r})")
+    target = {"provider": "ogr", "connection": name}
     try:
         table = qgis("add_layer_from_connection", table="second", **target)["id"]
         query = qgis("add_layer_from_connection", sql="select * from second where n > 2", **target)
@@ -158,13 +161,42 @@ def test_a_table_is_not_overwritten_with_itself(qgis, points, tmp_path):
                 **target,
             )
         assert file_count(qgis, f"{path}|layername=copy") == 2
+
+        # The bare path reads the first table, "points", filtered or not.
+        bare = qgis("add_vector_layer", path=path)["id"]
+        for expression in ("", '"n" > 2'):
+            run(
+                qgis,
+                f"QgsProject.instance().mapLayer({bare!r}).setSubsetString({expression!r})",
+            )
+            message = qgis.refused(
+                "import_layer_to_connection",
+                layer_id=bare,
+                table="points",
+                overwrite=True,
+                **target,
+            )
+            assert "read from table 'points' itself" in message
+        assert file_count(qgis, f"{path}|layername=points") == 5
+        qgis("import_layer_to_connection", layer_id=bare, table="copy", overwrite=True, **target)
+
+        # A name inside a longer one is another table.
+        qgis("import_layer_to_connection", layer_id=bare, table="copy_old", **target)
+        longer = qgis("add_layer_from_connection", sql="select * from copy_old", **target)
+        qgis(
+            "import_layer_to_connection",
+            layer_id=longer["id"],
+            table="copy",
+            overwrite=True,
+            **target,
+        )
         assert "No table" in qgis.refused("add_layer_from_connection", table="nope", **target)
         # This one crashed QGIS 3.
         assert "Failed to load" in qgis.refused(
             "add_layer_from_connection", sql="select * from nope", **target
         )
     finally:
-        run(qgis, saved + "m.deleteConnection('mcp_live')")
+        run(qgis, saved + f"m.deleteConnection({name!r})")
 
 
 def test_a_failed_new_project_leaves_the_open_one_alone(qgis, points, tmp_path):
@@ -221,6 +253,7 @@ def test_memory_layer_fields_are_the_ones_asked_for(qgis):
         ({"crs": "EPSG:999999"}, "Invalid CRS"),
         ({"fields": [{"name": "a", "type": "foo"}]}, "Unknown type 'foo'"),
         ({"fields": [{"name": "a"}]}, "expected 'name' and 'type'"),
+        ({"fields": [{"name": "a", "type": "int"}] * 2}, "already a field named 'a'"),
     ],
 )
 def test_a_memory_layer_qgis_would_alter_is_refused(qgis, params, reason):
@@ -281,6 +314,13 @@ def test_an_empty_layer_has_no_extent(qgis):
 
     assert set(qgis("get_layer_info", layer_id=layer_id)["extent"].values()) == {None}
     assert "no features" in qgis.refused("zoom_to_layer", layer_id=layer_id)
+
+
+def test_a_point_at_the_origin_is_an_extent(qgis):
+    layer_id = qgis("create_memory_layer", name="o", geometry_type="Point")["id"]
+    qgis("add_features", layer_id=layer_id, features=[{"geometry_wkt": "POINT(0 0)"}])
+
+    assert set(qgis("get_layer_info", layer_id=layer_id)["extent"].values()) == {0}
 
 
 def test_a_layout_file_is_what_its_name_says(qgis, tmp_path):

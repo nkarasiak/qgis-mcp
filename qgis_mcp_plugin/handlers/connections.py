@@ -399,8 +399,8 @@ class ConnectionHandlers:
             "features": layer.featureCount(),
         }
 
-    @staticmethod
-    def _reads_table(layer, conn, schema, table):
+    @classmethod
+    def _reads_table(cls, layer, conn, schema, table):
         """Whether *layer* takes its features from *table* of *conn*."""
         if layer.providerType() != conn.providerKey():
             return False
@@ -411,20 +411,44 @@ class ConnectionHandlers:
                 return False
             if not os.path.samefile(path, container):
                 return False
-            named = re.search(r"(?:^|\|)layername=([^|]*)", options)
+            # The filter comes last. A query layer holds its whole SQL there.
+            chosen, _, subset = f"|{options}".partition("|subset=")
+            if re.match(r"\s*(select|with)\b", subset, re.I):
+                return cls._sql_names(subset, table)
+            named = re.search(r"\|layername=([^|]*)", chosen)
             if named:
-                return named.group(1) == table
-            # A query layer holds its SQL here. Without either, OGR reads the
-            # first table, whichever that is.
-            return "subset=" not in options or table in options
+                name = named.group(1)
+            else:
+                # Without a name OGR reads the layer of that number, or the first.
+                number = re.search(r"\|layerid=(\d+)", chosen)
+                number = int(number.group(1)) if number else 0
+                found = QgsProviderRegistry.instance().querySublayers(path)
+                name = next(
+                    (
+                        s.name()
+                        for s in found
+                        if (s.providerKey(), s.layerNumber()) == ("ogr", number)
+                    ),
+                    table,  # unknown: refuse rather than empty it
+                )
+            return name.lower() == table.lower()
         mine, theirs = QgsDataSourceUri(layer.source()), QgsDataSourceUri(conn.uri())
         same_database = all(
             getattr(mine, part)() == getattr(theirs, part)()
             for part in ("host", "port", "database", "service")
         )
-        # A query layer holds its SQL as the table; one naming the table counts.
         same_schema = not schema or not mine.schema() or mine.schema() == schema
-        return same_database and same_schema and table in mine.table()
+        if not (same_database and same_schema):
+            return False
+        # A query layer holds its SQL, in brackets, as the table.
+        if mine.table().lstrip().startswith("("):
+            return cls._sql_names(mine.table(), table)
+        return mine.table() == table
+
+    @staticmethod
+    def _sql_names(sql, table):
+        """Whether *sql* mentions *table* as a whole name, not as part of another."""
+        return bool(re.search(rf"(?<!\w){re.escape(table)}(?!\w)", sql, re.I))
 
     @command
     def execute_connection_sql(self, provider, connection, sql, limit=100, **kwargs):

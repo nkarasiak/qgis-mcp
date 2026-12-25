@@ -179,7 +179,7 @@ class LayerHandlers:
     @command
     def zoom_to_layer(self, layer_id, **kwargs):
         layer = self._layer(layer_id)
-        if self._extent_dict(layer.extent())["xmin"] is None:
+        if self._extent_dict(layer)["xmin"] is None:
             raise CommandError(f"'{layer.name()}' has no features, so no extent to zoom to")
         self.iface.setActiveLayer(layer)
         self.iface.zoomToActiveLayer()
@@ -266,7 +266,7 @@ class LayerHandlers:
             "name": layer.name(),
             "type": self._get_layer_type(layer),
             "crs": layer.crs().authid(),
-            "extent": self._extent_dict(layer.extent()),
+            "extent": self._extent_dict(layer),
             # A database or web source can carry its password inline.
             "source": self._redact_uri(layer.source()),
             "provider": layer.providerType(),
@@ -327,11 +327,15 @@ class LayerHandlers:
     @command
     def create_memory_layer(self, name, geometry_type, crs="EPSG:4326", fields=None, **kwargs):
         layer_crs = self._parse_crs(crs) if crs else None
+        names = set()
         types = []
         parts = []
         for i, f in enumerate(fields or []):
             if not f.get("name") or not f.get("type"):
                 raise CommandError(f"Field {i}: expected 'name' and 'type', got {f}")
+            if f["name"] in names:
+                raise CommandError(f"Field {i}: there is already a field named {f['name']!r}")
+            names.add(f["name"])
             field_type = "double" if str(f["type"]).lower() == "float" else str(f["type"])
             types.append(field_type)
             # Quoted, or "R&D" ends at the "&" and "x#1" at the "#".
@@ -513,7 +517,7 @@ class LayerHandlers:
     @command
     def get_layer_extent(self, layer_id, **kwargs):
         layer = self._layer(layer_id)
-        result = {**self._extent_dict(layer.extent()), "crs": layer.crs().authid()}
+        result = {**self._extent_dict(layer), "crs": layer.crs().authid()}
         if result["xmin"] is None:
             result["empty"] = True
         return result

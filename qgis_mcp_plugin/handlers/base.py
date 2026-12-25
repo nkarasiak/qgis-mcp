@@ -226,14 +226,23 @@ class HandlerBase:
         return parsed
 
     @staticmethod
-    def _extent_dict(extent):
-        """*extent*'s bounds, all None for the extent of a layer with no features.
+    def _extent_dict(layer):
+        """The bounds of *layer*, all None when it has no features.
 
         Test the bounds themselves: QgsRectangle.isEmpty() is also true for the
         zero-area extent of a single-point layer, which is a real extent.
         """
+        extent = layer.extent()
         bounds = (extent.xMinimum(), extent.yMinimum(), extent.xMaximum(), extent.yMaximum())
-        if extent.isNull() or not all(math.isfinite(b) for b in bounds):
+        if not any(bounds):
+            # Older QGIS calls this null, whether it stands for no features or
+            # for a point at the origin.
+            empty = layer.type() != LAYER_VECTOR or not any(
+                f.hasGeometry() for f in layer.getFeatures()
+            )
+        else:
+            empty = extent.isNull() or not all(math.isfinite(b) for b in bounds)
+        if empty:
             bounds = (None,) * 4
         return dict(zip_strict(("xmin", "ymin", "xmax", "ymax"), bounds))
 

@@ -198,6 +198,8 @@ def test_a_refresh_check_survives_an_entry_without_args(configurator):
         ({"command": "uvx", "env": None}, None),
         ({"command": ["uvx"], "env": {"A": "b"}}, None),
         ({"url": "http://localhost:8000/mcp"}, None),
+        # Not told to click Apply Config, which would drop the url.
+        ({"url": "http://localhost:8000/mcp", "env": []}, None),
         ({"serverUrl": "http://localhost:8000/mcp"}, None),
     ],
 )

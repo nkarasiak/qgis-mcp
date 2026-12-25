@@ -1034,7 +1034,7 @@ def register_compound_tools(mcp: FastMCP, _send, _confirm_destructive):  # noqa:
             "- configure_atlas: layout_name (str), coverage_layer (str), enabled (bool), "
             "page_name_expression/filter_expression/sort_expression (str, optional)\n"
             "- export_layout: layout_name (str), path (str), format (str, default: the file extension, else 'pdf'), dpi (int, default 300)\n"
-            "- export_atlas: layout_name (str), output_path (str), format (str, default: the file extension, else 'pdf'), dpi (int, default 300)"
+            "- export_atlas: layout_name (str), output_path (str), format (str, default 'pdf'), dpi (int, default 300)"
             f"{_PARAMS_NOTE}"
         ),
         # Not idempotent: create_layout and add_* add a new item on every call.
