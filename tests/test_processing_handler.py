@@ -461,6 +461,20 @@ def test_raster_calculator_does_not_mistake_a_name_for_part_of_another(calculato
     assert server.raster_calculator('"a-dem@1"', "/tmp/o.tif")["reference_layer_id"] == "a_id"
 
 
+def test_raster_calculator_warns_about_a_raster_that_is_not_a_file_too(calculator, plugin_handlers):
+    """It cannot lend its grid, but it is resampled to the output's like any other."""
+    server, _, load = calculator
+    load(
+        _Raster(plugin_handlers, "w_id", "coverage", provider="wcs"),
+        _Raster(plugin_handlers, "d_id", "dem"),
+    )
+
+    response = server.raster_calculator('"coverage@1" * "dem@1"', "/tmp/o.tif")
+
+    assert response["reference_layer_id"] == "d_id"
+    assert "coverage had another grid" in response["warnings"][0]
+
+
 @pytest.mark.parametrize("others", [[], ["ab"]])
 def test_raster_calculator_keeps_a_backslash_in_a_layer_name(calculator, plugin_handlers, others):
     """The calculator does, so dropping it refused the layer or took the grid of "ab"."""

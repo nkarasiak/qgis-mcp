@@ -1333,11 +1333,11 @@ class ProcessingHandlers:
                     "pass reference_layer"
                 )
             ref = files[0]
-            others = [lyr.name() for lyr in files[1:] if not self._same_grid(lyr, ref)]
+            others = [lyr.name() for lyr in used if not self._same_grid(lyr, ref)]
             if others:
                 warnings.append(
-                    f"Output uses the grid of '{ref.name()}', the first raster the expression "
-                    f"names; {', '.join(others)} had another grid and was resampled or cropped "
+                    f"Output uses the grid of '{ref.name()}', the first file-based raster the "
+                    f"expression names; {', '.join(others)} had another grid and was resampled or cropped "
                     "to it. Pass reference_layer to choose."
                 )
 
