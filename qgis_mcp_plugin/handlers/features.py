@@ -868,6 +868,8 @@ class FeatureHandlers:
                 continue
             if explicit:
                 self._require_available(lyr)
+            if not explicit and '"' in lyr.name():
+                continue  # QGIS cannot query it; _check_virtual_layer refuses it by name
             if lyr.name() in sources + unavailable:
                 # Two sources under one table name: the query reads one of
                 # them without saying which.
@@ -889,6 +891,7 @@ class FeatureHandlers:
             definition.setGeometryWkbType(WKB_NO_GEOMETRY)
         if uid_field:
             definition.setUid(uid_field)
+        self._check_virtual_layer(definition)
         vlayer = QgsVectorLayer(definition.toString(), layer_name, "virtual")
         if not vlayer.isValid():
             left_out = f"; unavailable layers: {sorted(unavailable)}" if unavailable else ""

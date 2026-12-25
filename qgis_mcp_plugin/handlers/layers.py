@@ -76,6 +76,8 @@ class LayerHandlers:
 
     def _add_layer(self, path, name, provider, layer_class, kind):
         """Load *path* with *layer_class*, add it to the project and log it."""
+        if provider.strip().lower() == "virtual":
+            self._check_virtual_uri(path)
         # A postgres (or other database) source with a stale password would
         # open the modal credentials dialog inside the constructor (#37).
         with self._quiet_credentials():

@@ -18,13 +18,13 @@ from qgis.core import (
     QgsProject,
     QgsProviderRegistry,
 )
-from qgis.PyQt.QtCore import QTimer, QVariant
+from qgis.PyQt.QtCore import QTimer, QUrl, QVariant
 from qgis.PyQt.QtGui import QColor
 from qgis.PyQt.QtWidgets import QApplication
 
 from ..compat import LAYER_RASTER, LAYER_VECTOR
 from ..errors import CommandError, LayerNotFound, WrongLayerType
-from ..wire import zip_strict
+from ..wire import sql_refusal, zip_strict
 
 
 def _mentions(value, names):
@@ -304,6 +304,38 @@ class HandlerBase:
                 f"{path} already holds {len(names)} layers ({', '.join(names[:10])}), and "
                 "writing to it would delete them all; write to another file"
             )
+
+    @classmethod
+    def _check_virtual_layer(cls, definition):
+        """Refuse a virtual layer whose SQL would run more than its one query.
+
+        QGIS builds a script from the query and the table names, escaping neither.
+        """
+        names = [source.name() for source in definition.sourceLayers()]
+        for name in names:
+            if '"' in name:
+                raise CommandError(
+                    f"A layer with a double quote in its name cannot be queried: {name!r}. "
+                    "Rename it first"
+                )
+        unsafe = any(
+            '"' in lyr.name() or '"' in lyr.id()
+            for lyr in QgsProject.instance().mapLayers().values()
+        )
+        refusal = sql_refusal(definition.query(), unsafe)
+        if refusal:
+            raise CommandError(refusal)
+        for source in definition.sourceLayers():
+            if source.provider().strip().lower() == "virtual":
+                cls._check_virtual_uri(source.source())
+
+    @classmethod
+    def _check_virtual_uri(cls, uri):
+        from qgis.core import QgsVirtualLayerDefinition
+
+        # Decoded the way the provider does it.
+        url = QUrl.fromEncoded(uri.encode("utf-8"))
+        cls._check_virtual_layer(QgsVirtualLayerDefinition.fromUrl(url))
 
     @staticmethod
     def _error_text(error):
