@@ -7,6 +7,7 @@ server entry has to look like in it.
 import contextlib
 import json
 import os
+import re
 import shutil
 import sys
 import tempfile
@@ -28,12 +29,19 @@ from qgis.PyQt.QtWidgets import (
 )
 
 from .compat import MSG_CRITICAL, MSG_INFO, TEXT_SELECTABLE_BY_MOUSE
-from .constants import PLUGIN_DIR, SETTINGS_PREFIX, plugin_version, server_archive_url
+from .constants import (
+    DEFAULT_PORT,
+    PLUGIN_DIR,
+    SETTINGS_PREFIX,
+    plugin_version,
+    server_archive_url,
+)
 
-# Fallback for a drifted MCP server too old to announce its own update command.
-# Assumes the recommended uvx install, where clearing the cache is what makes
-# the next launch re-resolve the archive URL instead of reusing the old build.
-DEFAULT_VERSION_FIX = "uv cache clean qgis-mcp"
+# What a uvx-launched MCP server announces as its update command. It only helps a
+# config that follows main: Apply Config names a release, and that archive is the
+# same after any cache clean, so here the config itself is what has to change.
+UVX_VERSION_FIX = "uv cache clean qgis-mcp"
+UV_INSTALL_URL = "https://docs.astral.sh/uv/getting-started/installation/"
 
 
 def write_json_atomic(path, data):
@@ -69,10 +77,106 @@ def write_json_atomic(path, data):
         raise
 
 
-def read_json_config(path):
-    """A client config as a dict; ``utf-8-sig`` so a BOM a Windows editor left is fine."""
+def _jsonc_to_json(text):
+    """*text* without comments and trailing commas (mirrors install.py's).
+
+    Strings are matched first, so a ``//`` or ``, }`` inside one is kept.
+    """
+    string = r'("(?:\\.|[^"\\])*")'
+    text = re.sub(
+        string + r"|/\*.*?\*/|//[^\n]*", lambda m: m.group(1) or "", text, flags=re.DOTALL
+    )
+    return re.sub(string + r"|,\s*([}\]])", lambda m: m.group(1) or m.group(2), text)
+
+
+def load_config(path):
+    """A client config as ``(dict, plain)``; *plain* is False when it is JSONC.
+
+    Zed's settings.json comes with comments. They can be read, but writing the
+    file back would delete them, so callers must not. ``utf-8-sig`` so a BOM a
+    Windows editor left is fine. An empty file is an empty config.
+    """
     with open(path, encoding="utf-8-sig") as f:
-        return json.load(f)
+        text = f.read()
+    if not text.strip():
+        return {}, True
+    plain = True
+    try:
+        data = json.loads(text)
+    except json.JSONDecodeError as error:
+        plain = False
+        try:
+            data = json.loads(_jsonc_to_json(text))
+        except json.JSONDecodeError:
+            raise ValueError(f"not valid JSON: {error}") from None
+    if not isinstance(data, dict):
+        raise ValueError("not a JSON object")
+    return data, plain
+
+
+def read_json_config(path):
+    """A client config as a dict."""
+    return load_config(path)[0]
+
+
+def config_section(data, key):
+    """The servers under *key*, {} when absent or null; anything else is refused."""
+    section = data.get(key)
+    if section is None:
+        return {}
+    if not isinstance(section, dict):
+        raise ValueError(f'"{key}" is not a JSON object')
+    return section
+
+
+def _entry_argv(entry):
+    """A server entry's command line as a list (opencode keeps it in one list)."""
+    if not isinstance(entry, dict):
+        return []
+    command, args = entry.get("command"), entry.get("args")
+    argv = command if isinstance(command, list) else [command]
+    return [a for a in argv + (args if isinstance(args, list) else []) if isinstance(a, str)]
+
+
+def pinned_release(entry):
+    """The server release a uvx entry names, or None."""
+    match = re.search(r"/refs/tags/v([0-9][0-9.]*)\.zip", " ".join(_entry_argv(entry)))
+    return match.group(1) if match else None
+
+
+def merged_entry(old, new, port=DEFAULT_PORT, env_key="env"):
+    """*new* over the user's own entry *old*, whose other settings stay.
+
+    ``env`` above all: it holds QGIS_MCP_TOKEN, and QGIS_MCP_MODE=restricted.
+    An entry for a server reached by url keeps only that.
+
+    *port* is where this QGIS listens. The MCP server assumes 9876, so another
+    one has to be written, unless the user says which QGIS to use themselves.
+    """
+    old = old if isinstance(old, dict) else {}
+    kept = old if "command" in old else {k: old[k] for k in (env_key,) if k in old}
+    merged = {**kept, **new}
+    env = dict(merged[env_key]) if isinstance(merged.get(env_key), dict) else {}
+    elsewhere = "QGIS_MCP_HOST" in env or "QGIS_MCP_INSTANCES" in env
+    if not elsewhere and (port != DEFAULT_PORT or "QGIS_MCP_PORT" in env):
+        env["QGIS_MCP_PORT"] = str(port)
+    merged.pop(env_key, None)  # not an object: no client can use it
+    if env:
+        merged[env_key] = env
+    return merged
+
+
+def entry_problem(entry, env_key="env"):
+    """Why a client cannot launch the qgis entry, or None."""
+    if entry is None:
+        return "Not configured"
+    # A server started some other way is reached by "url" ("serverUrl", ...).
+    if not isinstance(entry, dict) or not any(k == "command" or "url" in k.lower() for k in entry):
+        return "The qgis entry has no command to run"
+    # A url entry's env goes unused, and Apply Config would drop the url.
+    if "command" in entry and not isinstance(entry.get(env_key), (dict, type(None))):
+        return f'The qgis entry\'s "{env_key}" is not a JSON object'
+    return None
 
 
 def _is_dev_checkout(repo_dir):
@@ -113,7 +217,7 @@ def _client_config_registry(repo_dir):
         if _is_dev_checkout(repo_dir)
         else {
             "print_only": True,
-            "hint": 'Add this under "servers" in .vscode/mcp.json in your project.',
+            "hint": "The plugin cannot know which project you have open in VS Code.",
         }
     )
 
@@ -164,7 +268,7 @@ def _qgis_entry_command_args(entry):
 def _qgis_entry_has_refresh(entry):
     """True when a remote uvx 'qgis' entry has --refresh-package (fails offline)."""
     command, args = _qgis_entry_command_args(entry)
-    if command != "uvx" or "qgis-mcp-server" not in args:
+    if command != "uvx" or not isinstance(args, list) or "qgis-mcp-server" not in args:
         return False  # local mode / unknown - leave alone
     return "--refresh-package" in args
 
@@ -190,13 +294,15 @@ def _remove_refresh_from_entry(entry):
 
 
 class MCPConfiguratorDialog(QDialog):
-    def __init__(self, iface, parent=None, server=None, start_server=None):
+    def __init__(self, iface, parent=None, server=None, start_server=None, port=DEFAULT_PORT):
         super().__init__(parent)
         self.iface = iface
         # The running QgisMCPServer, when there is one: it knows which MCP server
         # versions have actually connected, which is the only way this dialog can
         # report drift between the two halves.
         self.server = server
+        # The toolbar's port, which the server binds when it starts.
+        self.port = port
         # Callable that starts the socket server and returns it (or None on
         # failure). Supplied by the plugin, which owns the toolbar state.
         self.start_server = start_server
@@ -275,7 +381,7 @@ class MCPConfiguratorDialog(QDialog):
             ]
         )
         self.client_combo.setMinimumWidth(180)
-        self.client_combo.currentTextChanged.connect(self._on_client_changed)
+        self.client_combo.currentTextChanged.connect(self._on_client_selected)
         client_row.addWidget(self.client_combo)
 
         # Mode selector - only relevant for dev installs with a local clone
@@ -329,7 +435,9 @@ class MCPConfiguratorDialog(QDialog):
         preview_box = QVBoxLayout(preview_group)
         preview_box.setSpacing(6)
 
-        self.preview_label = QLabel("Add to your client config file:")
+        self.preview_label = QLabel()
+        self.preview_label.setWordWrap(True)
+        self.preview_label.setTextInteractionFlags(TEXT_SELECTABLE_BY_MOUSE)
         preview_box.addWidget(self.preview_label)
 
         preview_row = QHBoxLayout()
@@ -349,7 +457,16 @@ class MCPConfiguratorDialog(QDialog):
         preview_box.addLayout(preview_row)
 
         self.status_label = QLabel()
+        self.status_label.setWordWrap(True)
         preview_box.addWidget(self.status_label)
+
+        uv_label = QLabel(
+            f'Your AI client starts the server with <a href="{UV_INSTALL_URL}">uv</a>, '
+            "which must be installed on this computer."
+        )
+        uv_label.setWordWrap(True)
+        uv_label.setOpenExternalLinks(True)
+        preview_box.addWidget(uv_label)
 
         # Plugin vs MCP server version. The two are installed and updated by
         # different mechanisms (Plugin Manager vs the uvx cache), so drift is
@@ -427,8 +544,31 @@ class MCPConfiguratorDialog(QDialog):
                     return str(p)
         return None
 
+    def _on_client_selected(self):
+        """Show the client's own "Always pull latest" choice, so Apply keeps it."""
+        self.refresh_check.blockSignals(True)
+        self.refresh_check.setChecked("--refresh-package" in _entry_argv(self._current_entry()))
+        self.refresh_check.blockSignals(False)
+        self.refresh_status()
+
     def _on_client_changed(self):
         self.refresh_status()
+
+    def _current_entry(self):
+        """The selected client's 'qgis' entry, None when it has none to read."""
+        info = self._get_client_info(self.client_combo.currentText())
+        if info.get("print_only"):
+            return None
+        try:
+            return config_section(read_json_config(info["path"]), info["key"]).get("qgis")
+        except (OSError, ValueError):
+            return None
+
+    def _port(self):
+        """The port this QGIS listens on, or will once started."""
+        if self.server is not None:
+            return self.server.port
+        return self.port
 
     def _copy_preview(self):
         QgsApplication.clipboard().setText(self.preview_edit.toPlainText())
@@ -436,17 +576,16 @@ class MCPConfiguratorDialog(QDialog):
         QTimer.singleShot(1500, lambda: self.copy_btn.setText("Copy"))
 
     def _version_fix_commands(self, drifted):
-        """The update commands for the drifted MCP servers, one per install kind.
+        """The update commands of the drifted servers that run from a checkout.
 
-        Only the MCP server side knows whether it was launched by uvx or from a
-        source checkout, and the two commands are not interchangeable, so the
-        plugin builds one per kind it was told about. Kept as a list rather than
-        joined into a single line: `;` chains commands in bash and PowerShell
-        but not in cmd.exe, and a copy button that silently produces a broken
-        command line is worse than two lines to paste.
+        The others (uvx, or too old to say) are updated through their client's
+        config instead, see UVX_VERSION_FIX. Kept as a list rather than joined
+        into a single line: `;` chains commands in bash and PowerShell but not
+        in cmd.exe, and a copy button that silently produces a broken command
+        line is worse than two lines to paste.
         """
         fixes = getattr(self.server, "client_fixes", None) or {}
-        return sorted({fixes[v] for v in drifted if v in fixes}) or [DEFAULT_VERSION_FIX]
+        return sorted({fixes[v] for v in drifted if v in fixes} - {UVX_VERSION_FIX})
 
     def _copy_version_fix(self):
         QgsApplication.clipboard().setText(self.version_fix_btn.property("command"))
@@ -561,6 +700,7 @@ class MCPConfiguratorDialog(QDialog):
         # Refresh only applies to remote (uvx) mode.
         self.refresh_check.setEnabled(remote)
         info = self._get_client_info(client)
+        port = self._port()
 
         if info.get("entry_format") == "hermes":
             self.preview_label.setText(
@@ -582,14 +722,37 @@ class MCPConfiguratorDialog(QDialog):
                 target = (
                     f'"{uv}" --directory "{self.repo_dir}" run --no-sync src/qgis_mcp/server.py'
                 )
-            cmd = f"{cli} mcp add{scope} qgis -- {target}"
-            self.preview_label.setText("Run this command in your terminal:")
+            env_flag = "-e" if cli == "claude" else "--env"
+            env = "" if port == DEFAULT_PORT else f" {env_flag} QGIS_MCP_PORT={port}"
+            cmd = f"{cli} mcp add{scope} qgis{env} -- {target}"
+            label = "Run this command in your terminal:"
+            if cli == "claude":
+                label = (
+                    "Run this command in your terminal. If it says qgis already exists, first run "
+                    "'claude mcp remove -s user qgis' (this also drops any env settings you "
+                    "gave it, such as a token):"
+                )
+            self.preview_label.setText(label)
             self.preview_edit.setPlainText(cmd)
             return
 
-        self.preview_label.setText("Add to your client config file:")
+        # The whole block, as it stands in the file: "qgis" on its own at the top
+        # level is not something any client reads. The user's own env values are
+        # kept on Apply but not shown, since they can hold a token.
         entry = self._get_server_entry(client, remote, refresh)
-        self.preview_edit.setPlainText(json.dumps({"qgis": entry}, indent=2))
+        entry = merged_entry(None, entry, port, self._env_key(client))
+        block = {info.get("key", "servers"): {"qgis": entry}}
+        self.preview_edit.setPlainText(json.dumps(block, indent=2))
+        if info.get("print_only"):
+            self.preview_label.setText("Add this to .vscode/mcp.json in your project:")
+        else:
+            self.preview_label.setText(
+                f"Apply Config adds this to {info['path']} and keeps your other settings:"
+            )
+
+    @staticmethod
+    def _env_key(client):
+        return "environment" if client == "opencode" else "env"
 
     def _refresh_versions(self):
         """Show this plugin's version against the MCP servers that connected.
@@ -609,16 +772,18 @@ class MCPConfiguratorDialog(QDialog):
             self.version_label.setStyleSheet("color: gray;")
             return
         drifted = [v for v in seen if v != mine]
-        self.version_fix_btn.setVisible(bool(drifted))
+        fixes = self._version_fix_commands(drifted)
+        self.version_fix_btn.setVisible(bool(fixes))
         if drifted:
-            fixes = self._version_fix_commands(drifted)
             self.version_fix_btn.setProperty("command", "\n".join(fixes))
             self.version_fix_btn.setToolTip("Copy to the clipboard:\n" + "\n".join(fixes))
-            spelled = " and ".join(f"`{f}`" for f in fixes)
+            how = "update your AI client's configuration above"
+            if fixes:
+                how = "run " + " and ".join(f"`{f}`" for f in fixes) + f" (or {how})"
             self.version_label.setText(
                 f"Plugin {mine}, MCP server {', '.join(seen)}. The versions differ. "
                 "Everything still works, but tools added since the older half was built "
-                f"will be missing. To match them, run {spelled}, then restart your MCP client."
+                f"will be missing. To match them, {how}, then restart your AI client."
             )
             self.version_label.setStyleSheet("color: orange;")
         else:
@@ -658,34 +823,52 @@ class MCPConfiguratorDialog(QDialog):
             return
 
         if info.get("print_only"):
-            self.status_label.setText(info.get("hint", "Run the command above in your terminal."))
+            self.status_label.setText(info.get("hint", "Then restart the client."))
             self.status_label.setStyleSheet("color: gray;")
             self.apply_btn.setEnabled(False)
             self.update_preview()
             return
 
-        self.apply_btn.setEnabled(True)
-
-        path = info["path"]
-        key = info["key"]
-
-        if path.exists():
-            try:
-                data = read_json_config(path)
-                if key in data and "qgis" in data[key]:
-                    self.status_label.setText(f"Status: Configured in {path.name}")
-                    self.status_label.setStyleSheet("color: green;")
-                else:
-                    self.status_label.setText(f"Status: Not configured in {path.name}")
-                    self.status_label.setStyleSheet("color: orange;")
-            except Exception as e:
-                self.status_label.setText(f"Status: Error reading config: {e}")
-                self.status_label.setStyleSheet("color: red;")
-        else:
-            self.status_label.setText(f"Status: Config file not found ({path.name})")
-            self.status_label.setStyleSheet("color: gray;")
-
+        text, color, writable = self._config_status(client, info)
+        self.status_label.setText(f"Status: {text}")
+        self.status_label.setStyleSheet(f"color: {color};")
+        self.apply_btn.setEnabled(writable)
         self.update_preview()
+
+    def _config_status(self, client, info):
+        """(text, color, whether Apply may write) for a client's config file."""
+        path = info["path"]
+        if not path.exists():
+            return "Not configured (no config file yet, Apply Config creates it)", "gray", True
+        try:
+            data, plain = load_config(path)
+            entry = config_section(data, info["key"]).get("qgis")
+        except (OSError, ValueError) as e:
+            return f"Cannot read {path.name}, fix it first: {e}", "red", False
+
+        text, color = "Configured. Restart the client after a change", "green"
+        release = pinned_release(entry)
+        env_key = self._env_key(client)
+        problem = entry_problem(entry, env_key)
+        if problem:
+            text, color = problem, "orange"
+        elif release and release != plugin_version():
+            text = f"Configured for server {release}, this plugin is {plugin_version()}"
+            color = "orange"
+        if not plain:
+            text += (
+                f". {path.name} has comments, which Apply Config would delete: "
+                "add the block above yourself"
+            )
+        elif color == "orange":
+            text += ": click Apply Config"
+        # A server reached by url gets its token where it is started.
+        by_url = not problem and "command" not in entry
+        env = {} if problem else entry.get(env_key) or {}
+        if os.environ.get("QGIS_MCP_TOKEN") and not by_url and "QGIS_MCP_TOKEN" not in env:
+            text += ". QGIS requires a token: set QGIS_MCP_TOKEN in this entry's env as well"
+            color = "orange"
+        return text, color, plain
 
     def run_config(self):
         client = self.client_combo.currentText()
@@ -702,10 +885,14 @@ class MCPConfiguratorDialog(QDialog):
 
         try:
             path.parent.mkdir(parents=True, exist_ok=True)
-            data = read_json_config(path) if path.exists() else {}
+            data, plain = load_config(path) if path.exists() else ({}, True)
+            if not plain:
+                raise ValueError(f"{path.name} has comments, which writing it would delete")
 
-            data.setdefault(key, {})
-            data[key]["qgis"] = entry
+            section = config_section(data, key)
+            env_key = self._env_key(client)
+            section["qgis"] = merged_entry(section.get("qgis"), entry, self._port(), env_key)
+            data[key] = section
 
             write_json_atomic(path, data)
 

@@ -5,7 +5,6 @@ configurator in :mod:`qgis_mcp_plugin.configurator`.
 """
 
 import contextlib
-import json
 import os
 from pathlib import Path
 
@@ -46,6 +45,8 @@ from .configurator import (
     _client_config_registry,
     _qgis_entry_has_refresh,
     _remove_refresh_from_entry,
+    config_section,
+    load_config,
     write_json_atomic,
 )
 from .constants import (
@@ -191,8 +192,8 @@ class QgisMCPPlugin:
             "via the Model Context Protocol.</p>"
             "<p><b>Quick start:</b></p>"
             "<ol>"
-            "<li>Click the MCP toolbar icon → <b>Start Server</b></li>"
-            "<li>Open <b>Configure…</b> in the same menu to connect your AI client</li>"
+            "<li>Click the <b>QGIS MCP</b> toolbar button: it turns green while the server runs</li>"
+            "<li>Open <b>Configure…</b> from the arrow beside it to connect your AI client</li>"
             "<li>Ask your assistant to work with your project</li>"
             "</ol>"
         )
@@ -330,6 +331,7 @@ class QgisMCPPlugin:
             self.iface.mainWindow(),
             server=self.server,
             start_server=self._start_server,
+            port=self.port_spin.value() if hasattr(self, "port_spin") else DEFAULT_PORT,
         )
         dlg.exec()
         # Reflect an auto-start change made in the dialog onto the toolbar checkbox.
@@ -352,7 +354,7 @@ class QgisMCPPlugin:
             return
 
         repo_dir = Path(__file__).resolve().parent.parent
-        affected = []  # (client, path, key, data)
+        affected = []  # (client, path, key)
         for client, info in _client_config_registry(repo_dir).items():
             if info.get("print_only"):
                 continue
@@ -360,13 +362,13 @@ class QgisMCPPlugin:
             if not path.exists():
                 continue
             try:
-                with open(path, encoding="utf-8") as f:
-                    data = json.load(f)
-            except (json.JSONDecodeError, OSError):
+                data, plain = load_config(path)
+                entry = config_section(data, info["key"]).get("qgis")
+            except (OSError, ValueError):
                 continue
-            entry = data.get(info["key"], {}).get("qgis")
-            if _qgis_entry_has_refresh(entry):
-                affected.append((client, path, info["key"], data))
+            # Writing a file with comments back would delete them.
+            if plain and _qgis_entry_has_refresh(entry):
+                affected.append((client, path, info["key"]))
 
         if not affected:
             return  # nothing to migrate - stay silent
@@ -395,12 +397,18 @@ class QgisMCPPlugin:
             return
 
         updated = []
-        for client, path, key, data in affected:
-            _remove_refresh_from_entry(data[key]["qgis"])
+        for client, path, key in affected:
             try:
+                # Read again: the client may have saved its config while the
+                # question was on screen.
+                data, plain = load_config(path)
+                entry = config_section(data, key).get("qgis")
+                if not plain or not _qgis_entry_has_refresh(entry):
+                    continue
+                _remove_refresh_from_entry(entry)
                 write_json_atomic(path, data)
                 updated.append(client)
-            except OSError as e:
+            except (OSError, ValueError) as e:
                 QgsMessageLog.logMessage(
                     f"Failed to update {client} config: {e}", "MCP", MSG_CRITICAL
                 )

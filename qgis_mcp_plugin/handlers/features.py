@@ -113,6 +113,8 @@ class FeatureHandlers:
         self, layer_id, limit=10, offset=0, expression=None, include_geometry=False, **kwargs
     ):
         layer = self._get_vector_layer(layer_id)
+        if limit < 0 or offset < 0:
+            raise CommandError(f"limit and offset must be 0 or more, got {limit} and {offset}")
 
         field_names = [field.name() for field in layer.fields()]
         feature_count = layer.featureCount()
@@ -223,7 +225,10 @@ class FeatureHandlers:
             if ok and isinstance(distinct_val, list):
                 # Sorted before the slice: a set has no order, so the same call
                 # returned a different 50 values each time.
-                unique = sorted(set(str(v) for v in distinct_val if v is not None))
+                unique = sorted(
+                    {str(self._convert_attribute(v)) for v in distinct_val if not self._is_null(v)}
+                )
+                stats["has_null"] = any(self._is_null(v) for v in distinct_val)
                 stats["distinct_count"] = len(unique)
                 stats["distinct_values"] = unique[:50]
 
@@ -249,7 +254,7 @@ class FeatureHandlers:
                     "'attributes' and/or 'geometry_wkt'"
                 )
             f = QgsFeature(layer.fields())
-            attrs = feat_data.get("attributes", {})
+            attrs = feat_data.get("attributes") or {}
             for field_name, value in attrs.items():
                 idx = layer.fields().indexOf(field_name)
                 if idx < 0:
@@ -282,6 +287,8 @@ class FeatureHandlers:
                 raise CommandError(f"Failed to add features{self._provider_error(dp)}")
             count = len(added)
         layer.updateExtents()
+        # The provider does not tell the canvas, which kept showing the old map.
+        layer.triggerRepaint()
         response = {"added": count, "buffered": layer.isEditable()}
         if warnings:
             response["warnings"] = warnings
@@ -326,7 +333,7 @@ class FeatureHandlers:
             fid = upd["fid"]
             if not layer.getFeature(fid).isValid():
                 raise CommandError(f"Update {i}: no feature with fid {fid} in layer")
-            attrs = upd.get("attributes", {})
+            attrs = upd.get("attributes") or {}
             field_map = {}
             for field_name, value in attrs.items():
                 idx = layer.fields().indexOf(field_name)
@@ -337,7 +344,8 @@ class FeatureHandlers:
                     )
                 field_map[idx] = value
             if field_map:
-                attr_map[fid] = field_map
+                # Merged: two updates of one fid used to keep only the second.
+                attr_map.setdefault(fid, {}).update(field_map)
 
         if attr_map:
             if layer.isEditable():
@@ -353,6 +361,7 @@ class FeatureHandlers:
                 dp.clearErrors()
                 if not dp.changeAttributeValues(attr_map):
                     raise CommandError(f"Failed to update features{self._provider_error(dp)}")
+            layer.triggerRepaint()
         return {"updated": len(attr_map), "buffered": layer.isEditable()}
 
     @command
@@ -382,6 +391,7 @@ class FeatureHandlers:
         if not ok:
             raise CommandError(f"Failed to delete features{self._provider_error(dp)}")
         layer.updateExtents()
+        layer.triggerRepaint()
         return {
             "requested": len(target_fids),
             # Measured, not assumed: a fid that matched nothing deletes nothing.
@@ -526,7 +536,13 @@ class FeatureHandlers:
         if fids is not None and expression:
             raise CommandError("Pass fids or expression, not both")
         if fids is not None:
-            layer.selectByIds(fids)
+            # QGIS selects ids that do not exist, and counts them.
+            found = QgsFeatureRequest().setFilterFids(fids).setNoAttributes()
+            existing = {f.id() for f in layer.getFeatures(found)}
+            layer.selectByIds([fid for fid in fids if fid in existing])
+            missing = [fid for fid in fids if fid not in existing]
+            if missing:
+                return {"selected": layer.selectedFeatureCount(), "missing_fids": missing}
         elif expression:
             self._check_filter_expression(layer, expression)
             layer.selectByExpression(expression)
@@ -572,10 +588,26 @@ class FeatureHandlers:
         dp = layer.dataProvider()
         dp.clearErrors()
         buffered = layer.isEditable()
+        before = set(layer.fields().names())
+        if field_name in before:
+            # A memory layer took it: two fields of one name, or none added.
+            raise CommandError(f"'{layer.name()}' already has a field '{field_name}'")
         if not (layer.addAttribute(field) if buffered else dp.addAttributes([field])):
             raise CommandError(f"Failed to add field: {field_name}{self._provider_error(dp)}")
         layer.updateFields()
-        return {"ok": True, "field_name": field_name, "buffered": buffered}
+        actual, renamed = self._added_field(layer, before, field_name)
+        return {"ok": True, "field_name": actual, "buffered": buffered, **renamed}
+
+    @staticmethod
+    def _added_field(layer, before, wanted):
+        """(name, warning) of the field just added to *layer*, which had *before*.
+
+        A format may not keep the name: a shapefile cuts it to 10 characters.
+        """
+        new = [name for name in layer.fields().names() if name not in before]
+        if len(new) != 1 or new[0] == wanted:
+            return wanted, {}
+        return new[0], {"warning": f"The format stored '{wanted}' as '{new[0]}'"}
 
     @command
     def delete_field(self, layer_id, field_name, **kwargs):
@@ -644,13 +676,16 @@ class FeatureHandlers:
         }
         idx = layer.fields().indexOf(field_name)
         created = False
+        renamed = {}
         if idx < 0:
             v_type = self._pick(type_map, field_type.lower(), "field_type")
             dp = layer.dataProvider()
             dp.clearErrors()
             if not dp.addAttributes([QgsField(field_name, v_type, field_type, length, precision)]):
                 raise CommandError(f"Failed to add field: {field_name}{self._provider_error(dp)}")
+            before = set(layer.fields().names())
             layer.updateFields()
+            field_name, renamed = self._added_field(layer, before, field_name)
             idx = layer.fields().indexOf(field_name)
             created = True
 
@@ -687,12 +722,14 @@ class FeatureHandlers:
             layer.rollBack()
             self._drop_created_field(layer, field_name, created)
             raise CommandError(f"Commit failed, edits rolled back: {errs}")
+        layer.triggerRepaint()
         response = {
             "ok": True,
             "field_name": field_name,
             "created": created,
             "updated": updated,
             "failed": failed,
+            **renamed,
         }
         if first_error:
             response["first_error"] = first_error
@@ -734,7 +771,7 @@ class FeatureHandlers:
         # Two past the limit (room for NULL plus one), so a capped list says so
         # instead of reading as the whole set.
         raw = layer.uniqueValues(idx, limit + 2 if limit >= 0 else -1)
-        values = [v for v in raw if v is not None and str(v) != "NULL"]
+        values = [v for v in raw if not self._is_null(v)]
         truncated = limit >= 0 and len(values) > limit
         with contextlib.suppress(TypeError):
             values = sorted(values, key=lambda x: (str(type(x)), x))
@@ -743,7 +780,7 @@ class FeatureHandlers:
         # Sorted on the raw values (dates as dates), then made JSON-safe.
         values = [self._convert_attribute(v) for v in values]
         # NULL is dropped from values; say whether the field has any.
-        has_null = any(v is None or str(v) == "NULL" for v in raw)
+        has_null = any(self._is_null(v) for v in raw)
         if truncated and not has_null:
             # A capped sample can miss NULL, so ask for one directly.
             request = QgsFeatureRequest().setFilterExpression(
@@ -796,8 +833,6 @@ class FeatureHandlers:
             raise CommandError(f"Parser error: {exp.parserErrorString()}")
         if exp.hasEvalError():
             raise CommandError(f"Eval error: {exp.evalErrorString()}")
-        if isinstance(value, QgsGeometry):
-            value = value.asWkt()
         return {"expression": expression, "result": self._convert_attribute(value)}
 
     @command

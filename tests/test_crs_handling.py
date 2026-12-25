@@ -1,6 +1,7 @@
 """CRS edge cases in the canvas/transform handlers: invalid CRSs and the antimeridian."""
 
 import contextlib
+import math
 from unittest.mock import MagicMock
 
 import pytest
@@ -21,6 +22,12 @@ class Rect:
 
     def yMaximum(self):
         return self.v[3]
+
+    def isEmpty(self):
+        return self.v[0] >= self.v[2] or self.v[1] >= self.v[3]
+
+    def isFinite(self):
+        return all(math.isfinite(v) for v in self.v)
 
 
 class Crs:
@@ -122,6 +129,14 @@ def test_set_canvas_extent_warns_when_the_box_crosses_the_antimeridian(canvas):
 
     assert "antimeridian" in result["warning"]
     assert result["crs"] == "EPSG:4326"
+
+
+@pytest.mark.parametrize("box", [(5, 5, 5, 5), (0, 0, 0, 9), (0, 0, float("nan"), 1)])
+def test_set_canvas_extent_refuses_a_box_qgis_would_ignore(canvas, plugin_handlers, box):
+    with pytest.raises(plugin_handlers.base.CommandError, match="no width or no height"):
+        canvas.set_canvas_extent(*box)
+
+    canvas.iface.mapCanvas.return_value.setExtent.assert_not_called()
 
 
 # --- rasters ---------------------------------------------------------------------

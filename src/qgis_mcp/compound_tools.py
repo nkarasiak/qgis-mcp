@@ -994,12 +994,14 @@ def register_compound_tools(mcp: FastMCP, _send, _confirm_destructive):  # noqa:
         "remove_layout": render_remove_layout,
         "export_layout": lambda ctx, kwargs: _send(
             "export_layout",
-            {
-                "layout_name": kwargs["layout_name"],
-                "path": kwargs["path"],
-                "format": kwargs.get("format", "pdf"),
-                "dpi": kwargs.get("dpi", 300),
-            },
+            with_optional(
+                {
+                    "layout_name": kwargs["layout_name"],
+                    "path": kwargs["path"],
+                    "dpi": kwargs.get("dpi", 300),
+                },
+                format=kwargs.get("format"),
+            ),
         ),
         "export_atlas": render_export_atlas,
         # Layout items take the caller's params as-is, so one entry per command;
@@ -1038,7 +1040,7 @@ def register_compound_tools(mcp: FastMCP, _send, _confirm_destructive):  # noqa:
             "- add_table: layout_name (str), layer_id (str), x, y, width, height, max_rows (int)\n"
             "- configure_atlas: layout_name (str), coverage_layer (str), enabled (bool), "
             "page_name_expression/filter_expression/sort_expression (str, optional)\n"
-            "- export_layout: layout_name (str), path (str), format (str, default 'pdf'), dpi (int, default 300)\n"
+            "- export_layout: layout_name (str), path (str), format (str, default: the file extension, else 'pdf'), dpi (int, default 300)\n"
             "- export_atlas: layout_name (str), output_path (str), format (str, default 'pdf'), dpi (int, default 300)"
             f"{_PARAMS_NOTE}"
         ),

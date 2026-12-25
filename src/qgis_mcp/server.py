@@ -967,7 +967,7 @@ async def find_layer(
     title="Create Memory Layer",
     description="Create a new in-memory vector layer. geometry_type: Point, LineString, Polygon, "
     "MultiPoint, MultiLineString, MultiPolygon. fields: [{name, type}] where "
-    "type is integer, double, string, date, datetime.",
+    "type is integer, int8, double, string, boolean, date, time, datetime, binary, map.",
 )
 async def create_memory_layer(
     ctx: Context,
@@ -2316,25 +2316,21 @@ async def list_layouts(ctx: Context, instance: str | None = None) -> dict[str, A
 @mcp.tool(
     title="Export Layout",
     annotations=ToolAnnotations(idempotentHint=True),
-    description="Export a print layout to file. format: 'pdf', 'png', 'jpg', 'svg'. "
+    description="Export a print layout to file. format: 'pdf', 'png', 'jpg', 'svg' "
+    "(default: the file extension, else pdf). "
     "dpi: resolution (default 300).",
 )
 async def export_layout(
     ctx: Context,
     layout_name: str,
     path: str,
-    format: str = "pdf",
+    format: str | None = None,
     dpi: int = 300,
     instance: str | None = None,
 ) -> dict:
     return await _send(
         "export_layout",
-        {
-            "layout_name": layout_name,
-            "path": path,
-            "format": format,
-            "dpi": dpi,
-        },
+        with_optional({"layout_name": layout_name, "path": path, "dpi": dpi}, format=format),
         instance=instance,
     )
 

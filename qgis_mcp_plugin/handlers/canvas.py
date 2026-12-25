@@ -24,6 +24,7 @@ from qgis.core import (
 )
 from qgis.PyQt.QtCore import QBuffer, QByteArray, QEventLoop, QSize, QSizeF, QTimer
 from qgis.PyQt.QtGui import QColor, QImage
+from qgis.PyQt.QtWidgets import QApplication
 
 from ..compat import (
     IODEVICE_WRITEONLY,
@@ -88,6 +89,9 @@ class CanvasHandlers:
                         "the full longitude range between its edges instead."
                     )
 
+        # QGIS ignores such an extent, and the reply said it was applied.
+        if rect.isEmpty() or not rect.isFinite():
+            raise CommandError("The extent has no width or no height: give a larger box")
         canvas.setExtent(rect)
         canvas.refresh()
         response["extent"] = [rect.xMinimum(), rect.yMinimum(), rect.xMaximum(), rect.yMaximum()]
@@ -152,7 +156,12 @@ class CanvasHandlers:
         if timed_out:
             render.cancelWithoutBlocking()
             render.waitForFinished()
-            raise CommandError(f"Render timed out after {self._RENDER_TIMEOUT}s")
+            message = f"Render timed out after {self._RENDER_TIMEOUT}s"
+            # A layer whose server wants a password has QGIS ask the user for it.
+            dialog = QApplication.activeModalWidget()
+            if dialog is not None:
+                message += f": QGIS is waiting for an answer in its '{dialog.windowTitle()}' window"
+            raise CommandError(message)
         return render
 
     def _image_side_limit(self):
@@ -599,7 +608,7 @@ class CanvasHandlers:
             export_settings.dpi = dpi
             result = exporter.exportToImage(tmp, export_settings)
             if int(result) != int(LAYOUT_SUCCESS) or not os.path.exists(tmp):
-                reason = exporter.errorMessage()
+                reason = getattr(exporter, "errorMessage", str)()  # not in QGIS 3.34
                 detail = f": {reason}" if reason else ""
                 raise CommandError(f"3D layout export failed (export code {int(result)}){detail}")
             with open(tmp, "rb") as fh:
@@ -641,6 +650,8 @@ class CanvasHandlers:
 
     @staticmethod
     def _transform_coordinates(xform, source_crs, target_crs, point, points, bbox):
+        if not (point or points or bbox):
+            raise CommandError("Pass point, points or bbox")
         result = {"source_crs": source_crs, "target_crs": target_crs}
 
         if point:
@@ -686,6 +697,8 @@ class CanvasHandlers:
     def set_canvas_scale(self, scale=None, rotation=None, **kwargs):
         """Set map canvas scale and/or rotation."""
         canvas = self.iface.mapCanvas()
+        if scale is not None and not scale > 0:
+            raise CommandError(f"scale must be above 0 (25000 for 1:25000), got {scale}")
         if scale is not None:
             canvas.zoomScale(scale)
         if rotation is not None:

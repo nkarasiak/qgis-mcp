@@ -5,6 +5,8 @@ without importing each other.
 """
 
 import contextlib
+import math
+import os
 import re
 
 from qgis.core import (
@@ -14,12 +16,15 @@ from qgis.core import (
     QgsExpressionContext,
     QgsExpressionContextUtils,
     QgsProject,
+    QgsProviderRegistry,
 )
 from qgis.PyQt.QtCore import QTimer, QVariant
+from qgis.PyQt.QtGui import QColor
 from qgis.PyQt.QtWidgets import QApplication
 
 from ..compat import LAYER_RASTER, LAYER_VECTOR
 from ..errors import CommandError, LayerNotFound, WrongLayerType
+from ..wire import zip_strict
 
 
 def _mentions(value, names):
@@ -213,17 +218,80 @@ class HandlerBase:
         return parsed
 
     @staticmethod
-    def _load_error(layer):
+    def _parse_color(color):
+        """The QColor *color* names, or raise - an invalid one is drawn black."""
+        parsed = QColor(color)
+        if not parsed.isValid():
+            raise CommandError(f"Not a color: {color!r}. Use a name or #rrggbb")
+        return parsed
+
+    @staticmethod
+    def _extent_dict(layer):
+        """The bounds of *layer*, all None when it has no features.
+
+        Test the bounds themselves: QgsRectangle.isEmpty() is also true for the
+        zero-area extent of a single-point layer, which is a real extent.
+        """
+        extent = layer.extent()
+        bounds = (extent.xMinimum(), extent.yMinimum(), extent.xMaximum(), extent.yMaximum())
+        if not any(bounds):
+            # Older QGIS calls this null, whether it stands for no features or
+            # for a point at the origin.
+            empty = layer.type() != LAYER_VECTOR or not any(
+                f.hasGeometry() for f in layer.getFeatures()
+            )
+        else:
+            empty = extent.isNull() or not all(math.isfinite(b) for b in bounds)
+        if empty:
+            bounds = (None,) * 4
+        return dict(zip_strict(("xmin", "ymin", "xmax", "ymax"), bounds))
+
+    @staticmethod
+    def _sublayer_names(path):
+        """The distinct layer names in the file *path*, [] when QGIS lists none."""
+        found = QgsProviderRegistry.instance().querySublayers(path)
+        return list(dict.fromkeys(s.name() for s in found))
+
+    @classmethod
+    def _check_output_file(cls, path, *inputs):
+        """Refuse an output file whose replacement would destroy other data.
+
+        QGIS replaces the whole file: writing one layer to a GeoPackage deletes
+        its other tables, and writing a layer over its own source leaves
+        whatever could be read while it was being replaced.
+        """
+        if not path or not os.path.isfile(path):
+            return
+        for layer in inputs:
+            source = layer.source().split("|", 1)[0]
+            if os.path.exists(source) and os.path.samefile(source, path):
+                raise CommandError(
+                    f"{path} is the source of '{layer.name()}'; write to another file"
+                )
+        names = cls._sublayer_names(path)
+        if len(names) > 1:
+            raise CommandError(
+                f"{path} already holds {len(names)} layers ({', '.join(names[:10])}), and "
+                "writing to it would delete them all; write to another file"
+            )
+
+    @staticmethod
+    def _error_text(error):
+        """A QgsError as text. summary() of an empty one crashes QGIS 3."""
+        return "" if error.isEmpty() else str(error.summary()).strip()
+
+    @classmethod
+    def _load_error(cls, layer):
         """Why *layer* is invalid, as a message suffix ("" when QGIS says nothing).
 
         GDAL puts the reason on the layer, the virtual provider on its provider
         ("Referenced table x in query not found!"); OGR on neither.
         """
-        reasons = [layer.error().summary()]
+        reasons = [cls._error_text(layer.error())]
         provider = layer.dataProvider()
         if provider is not None:
-            reasons.append(provider.error().summary())
-        reasons = [str(r).strip() for r in dict.fromkeys(reasons) if r and str(r).strip()]
+            reasons.append(cls._error_text(provider.error()))
+        reasons = [r for r in dict.fromkeys(reasons) if r]
         return f": {'; '.join(reasons)}" if reasons else ""
 
     @staticmethod
@@ -276,6 +344,11 @@ class HandlerBase:
         else:
             return str(layer.type())
 
+    @staticmethod
+    def _is_null(value):
+        """Whether an attribute value is NULL (a null QVariant on QGIS 3, None on 4)."""
+        return value is None or (isinstance(value, QVariant) and value.isNull())
+
     def _convert_attribute(self, value):
         """Convert a QVariant / Qt / Python attribute value to a JSON-serializable type.
 
@@ -292,6 +365,15 @@ class HandlerBase:
         # union form raises TypeError there, which broke every feature read.
         if isinstance(value, (int, float, str, bool, type(None))):
             return value
+        if isinstance(value, (list, tuple)):
+            return [self._convert_attribute(v) for v in value]
+        if isinstance(value, dict):
+            return {str(k): self._convert_attribute(v) for k, v in value.items()}
+        if hasattr(value, "asWkt"):  # QgsGeometry
+            return value.asWkt()
+        # Binary (a GeoPackage geometry in a SQL result) as hex, like PostGIS.
+        if type(value).__name__ in ("QByteArray", "bytes", "bytearray"):
+            return bytes(value).hex()
         for to_py in ("toPyDateTime", "toPyDate", "toPyTime"):
             if hasattr(value, to_py):
                 value = getattr(value, to_py)()

@@ -96,6 +96,26 @@ def test_configure_client_merges_into_existing_config(tmp_path, monkeypatch):
     assert list(tmp_path.glob("cursor.json.bak-*")), "no backup written"
 
 
+def test_configure_client_keeps_the_entrys_env(tmp_path, monkeypatch):
+    """env can hold QGIS_MCP_TOKEN: a second install run must not drop it."""
+    path = tmp_path / "mcp.json"
+    old = {"command": "old", "args": [], "env": {"QGIS_MCP_TOKEN": "s"}}
+    path.write_text(json.dumps({"mcpServers": {"qgis": old}}))
+    monkeypatch.setattr(
+        install, "_client_registry", lambda: {"cursor": {"path": path, "key": "mcpServers"}}
+    )
+    install.configure_client("cursor", remote=True)
+    entry = json.loads(path.read_text())["mcpServers"]["qgis"]
+    assert entry == {**install._remote_entry(), "env": {"QGIS_MCP_TOKEN": "s"}}
+
+
+def test_opencode_config_is_under_the_home_on_windows_too(monkeypatch):
+    """opencode reads ~/.config/opencode on every platform, never %APPDATA%."""
+    monkeypatch.setattr(install.sys, "platform", "win32")
+    path = install._client_registry()["opencode"]["path"]
+    assert path == install._home() / ".config" / "opencode" / "config.json"
+
+
 def test_unconfigure_client_drops_empty_key(tmp_path, monkeypatch):
     path = tmp_path / "cursor.json"
     path.write_text(json.dumps({"mcpServers": {"qgis": {"command": "uvx"}}}), encoding="utf-8")
@@ -258,6 +278,17 @@ def test_unconfigure_vscode_also_removes_the_old_mcpservers_entry(tmp_path, monk
     install.unconfigure_client("vscode")
 
     assert json.loads(path.read_text(encoding="utf-8")) == {"servers": {"other": {"command": "x"}}}
+
+
+def test_unconfigure_opencode_also_removes_the_old_windows_entry(tmp_path, monkeypatch):
+    new, old = tmp_path / "new.json", tmp_path / "old.json"
+    old.write_text(json.dumps({"mcp": {"qgis": {}, "other": {}}}), encoding="utf-8")
+    _only(monkeypatch, "opencode", {"path": new, "key": "mcp", "legacy_paths": [old]})
+
+    install.unconfigure_client("opencode")
+
+    assert json.loads(old.read_text(encoding="utf-8")) == {"mcp": {"other": {}}}
+    assert not new.exists()
 
 
 def test_write_json_writes_through_a_symlink_and_keeps_the_mode(tmp_path):

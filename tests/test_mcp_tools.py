@@ -385,7 +385,8 @@ async def test_export_layout_tool(mock_connection):
     output = await srv.export_layout(ctx, layout_name="Map1", path="/tmp/layout.pdf")
     assert output["ok"] is True
     call_params = mock_connection.send_command.call_args[0][1]
-    assert call_params["format"] == "pdf"
+    # Left out, so the plugin takes it from the file name: map.png was a PDF.
+    assert "format" not in call_params
     assert call_params["dpi"] == 300
 
 

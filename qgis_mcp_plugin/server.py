@@ -276,6 +276,11 @@ class QgisMCPServer(
         )
         if fix:
             message += f" To match them, run: {fix} (then restart your MCP client)."
+        if kind == "uvx":
+            message += (
+                " If its config names a release (.../tags/v...zip), update the config "
+                "instead: Plugins > QGIS MCP > MCP Setup Configurator."
+            )
         QgsMessageLog.logMessage(message, self.LOG_TAG, MSG_WARNING)
 
     # "" is deliberately absent: binding it means INADDR_ANY, every interface.
