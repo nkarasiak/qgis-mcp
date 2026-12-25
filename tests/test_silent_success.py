@@ -67,6 +67,8 @@ def test_cartography_layout_is_removed_again_when_a_part_fails(server, project, 
     def failing(*args, **kwargs):
         raise RuntimeError("no scale bar today")
 
+    # A mocked picture counts as missing, which would fail before the scale bar.
+    monkeypatch.setattr(server, "add_layout_picture", MagicMock())
     monkeypatch.setattr(server, "add_layout_scalebar", failing)
     manager = project.layoutManager.return_value
 
