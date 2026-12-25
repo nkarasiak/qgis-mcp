@@ -80,6 +80,40 @@ def test_exported_script_is_valid_python_replaying_each_command(server):
     assert "mcp('set_layer_style', layer_id='roads_1', style='single')" in script
 
 
+def test_replay_points_at_the_layout_items_of_its_own_run(server, monkeypatch):
+    """#90: a scale bar linked to a map by uuid named the recorded map on replay."""
+    server._record(
+        "create_cartography_layout",
+        {"layout_name": "L"},
+        items=server._item_uuids({"items": {"map": "{old-map}", "legend": "{old-legend}"}}),
+    )
+    server._record(
+        "add_layout_map", {"layout_name": "L"}, items=server._item_uuids({"uuid": "{old-2}"})
+    )
+    server._record("add_layout_scalebar", {"layout_name": "L", "map_item_id": "{old-map}"})
+    server._record("add_layout_legend", {"layout_name": "L", "map_item_id": "{old-2}"})
+    script = server.export_session()["script"]
+
+    results = {
+        "create_cartography_layout": {"items": {"map": "{new-map}", "legend": "{new-legend}"}},
+        "add_layout_map": {"uuid": "{new-2}"},
+    }
+    sent = {}
+
+    def dispatch(message):
+        sent[message["type"]] = message["params"]
+        return {"status": "success", "result": results.get(message["type"], {})}
+
+    replayer = MagicMock(_dispatch=dispatch, _item_uuids=server._item_uuids)
+    monkeypatch.setattr(
+        sys.modules["qgis.utils"], "plugins", {"qgis_mcp_plugin": MagicMock(server=replayer)}
+    )
+    exec(compile(script, "replay.py", "exec"), {})
+
+    assert sent["add_layout_scalebar"]["map_item_id"] == "{new-map}"
+    assert sent["add_layout_legend"]["map_item_id"] == "{new-2}"
+
+
 def test_exported_script_replays_through_dispatch_and_remaps_layer_ids(server, monkeypatch):
     server._record("add_vector_layer", {"path": "/r.gpkg"}, [("old_id", "roads")])
     server._record("zoom_to_layer", {"layer_id": "old_id"})

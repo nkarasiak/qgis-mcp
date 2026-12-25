@@ -906,7 +906,12 @@ class QgisMCPServer(
                         if entry["seq"] <= mark:
                             break
                         layers_before.update(lid for lid, _ in entry["creates"])
-                    self._record(cmd_type, recorded, self._layers_added_since(layers_before))
+                    self._record(
+                        cmd_type,
+                        recorded,
+                        self._layers_added_since(layers_before),
+                        self._item_uuids(result),
+                    )
                 return {"status": "success", "result": result}
             except CommandError as e:
                 # Expected failure the caller can act on - message only, no
@@ -940,12 +945,13 @@ class QgisMCPServer(
             )
             return {"status": "error", "message": self._redact_uri(str(e)), "internal": True}
 
-    def _record(self, cmd_type, params, creates=()):
+    def _record(self, cmd_type, params, creates=(), items=()):
         """Journal a command that succeeded, for export_session to replay.
 
         *creates* is the ``(layer id, name)`` of each layer it added: ids are
         generated anew on every run, so the replay maps them onto the ones it
-        gets by name.
+        gets by name. *items* is the uuid of each layout item it made, which the
+        replay maps by position.
         """
         if len(self._journal) == self._journal.maxlen:
             self._journal_truncated = True
@@ -955,6 +961,7 @@ class QgisMCPServer(
                 "command": cmd_type,
                 "params": params,
                 "creates": list(creates),
+                "items": list(items),
             }
         )
 

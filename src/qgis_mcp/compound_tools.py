@@ -985,6 +985,9 @@ def register_compound_tools(mcp: FastMCP, _send, _confirm_destructive):  # noqa:
         "label_diagnostics": render_label_diagnostics,
         "list_layouts": lambda ctx, kwargs: _send("list_layouts"),
         "create_layout": lambda ctx, kwargs: _send("create_layout", {"name": kwargs["name"]}),
+        "create_cartography_layout": lambda ctx, kwargs: _send(
+            "create_cartography_layout", kwargs.forwarded()
+        ),
         "get_layout_info": lambda ctx, kwargs: _send(
             "get_layout_info", {"layout_name": kwargs["layout_name"]}
         ),
@@ -1013,7 +1016,8 @@ def register_compound_tools(mcp: FastMCP, _send, _confirm_destructive):  # noqa:
         title="Render",
         description=(
             "Rendering, layout authoring and atlas export.\n"
-            "Actions: map, label_diagnostics, list_layouts, create_layout, get_layout_info, remove_layout, "
+            "Actions: map, label_diagnostics, list_layouts, create_layout, "
+            "create_cartography_layout, get_layout_info, remove_layout, "
             "add_map, add_label, add_legend, add_scalebar, add_picture, add_table, "
             "configure_atlas, export_layout, export_atlas\n"
             "- map: width (int, default 800), height (int, default 600), "
@@ -1023,6 +1027,9 @@ def register_compound_tools(mcp: FastMCP, _send, _confirm_destructive):  # noqa:
             "layer_ids (list[str], optional), include_placed (bool, default false), limit (int, default 100)\n"
             "- list_layouts: no params\n"
             "- create_layout: name (str)\n"
+            "- create_cartography_layout: layout_name (str), title/subtitle/source (str, optional), "
+            "page_width/page_height (float, mm, default 297 x 210), margin (float, default 10), "
+            "legend_width (float, default 60, 0 = none) - map, north arrow, scale bar and legend\n"
             "- get_layout_info: layout_name (str)\n"
             "- remove_layout: layout_name (str) - destructive\n"
             "- add_map: layout_name (str), x, y, width, height (float, mm)\n"
