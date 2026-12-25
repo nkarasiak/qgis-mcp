@@ -1,5 +1,6 @@
 """Handlers for print layouts, layout items and atlas export."""
 
+import math
 import os
 import re
 from typing import ClassVar
@@ -113,6 +114,10 @@ class LayoutHandlers:
         The map shows the canvas extent. Sizes are in mm; legend_width=0 leaves the
         legend out. The layout is removed again if any part of it fails.
         """
+        page_width = self._millimetres("page_width", page_width)
+        page_height = self._millimetres("page_height", page_height)
+        margin = self._millimetres("margin", margin)
+        legend_width = self._millimetres("legend_width", legend_width)
         gap = self._LAYOUT_GAP
         top = margin
         title_y = top
@@ -123,8 +128,6 @@ class LayoutHandlers:
         inner_width = page_width - 2 * margin
         map_width = inner_width - (legend_width + gap if legend_width else 0)
         map_height = footer_y - gap - top
-        if margin < 0 or legend_width < 0:
-            raise CommandError("margin and legend_width cannot be negative")
         if min(map_width, map_height) < self._MIN_MAP_SIDE:
             raise CommandError(
                 f"A {page_width:g} x {page_height:g} mm page leaves {map_width:g} x "
@@ -201,6 +204,17 @@ class LayoutHandlers:
             "items": items,
             **({"warnings": warnings, "warning_count": len(warnings)} if warnings else {}),
         }
+
+    @staticmethod
+    def _millimetres(name, value):
+        """*value* as a finite size: QGIS takes nan and inf and makes a broken page."""
+        try:
+            size = float(value)
+        except (TypeError, ValueError, OverflowError):
+            size = math.nan
+        if isinstance(value, bool) or not math.isfinite(size) or size < 0:
+            raise CommandError(f"{name} must be a number of mm, 0 or more, got {value!r}")
+        return size
 
     @staticmethod
     def _legend_overflow(legend, width, height):

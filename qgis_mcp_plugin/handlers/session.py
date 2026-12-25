@@ -32,8 +32,8 @@ _server = plugins["{plugin}"].server
 if _server is None:
     raise RuntimeError("Start the QGIS MCP server first (Plugins > QGIS MCP)")
 
-# Layer ids differ on every run: the id each layer had when the session was
-# recorded, mapped onto the one it has in this run.
+# Layer ids and layout item uuids differ on every run: the one each had when the
+# session was recorded, mapped onto the one it has in this run.
 _ids = {{}}
 
 
@@ -47,7 +47,7 @@ def _swap(value):
     return value
 
 
-def mcp(command, _creates=(), **params):
+def mcp(command, _creates=(), _items=(), **params):
     project = QgsProject.instance()
     before = set(project.mapLayers())
     response = _server._dispatch({{"type": command, "params": _swap(params)}})
@@ -63,6 +63,8 @@ def mcp(command, _creates=(), **params):
         if match is not None:
             _ids[old_id] = match.id()
             added.remove(match)
+    if _items:
+        _ids.update(zip(_items, _server._item_uuids(result)))
     return result
 
 '''
@@ -95,6 +97,8 @@ def _replay_line(entry):
     args += [f"{name}={_literal(value)}" for name, value in entry["params"].items()]
     if entry["creates"]:
         args.append(f"_creates={entry['creates']!r}")
+    if entry["items"]:
+        args.append(f"_items={entry['items']!r}")
     return f"mcp({', '.join(args)})"
 
 
@@ -103,6 +107,15 @@ class SessionHandlers:
 
     # Checkpoints kept; creating one more deletes the oldest.
     _MAX_CHECKPOINTS: ClassVar[int] = 20
+
+    @staticmethod
+    def _item_uuids(result):
+        """The uuids of the layout items a command made, in a fixed order."""
+        if not isinstance(result, dict):
+            return []
+        items = result.get("items")
+        uuids = list(items.values()) if isinstance(items, dict) else [result.get("uuid")]
+        return [uuid for uuid in uuids if isinstance(uuid, str)]
 
     @command
     def create_checkpoint(self, name=None, **kwargs):

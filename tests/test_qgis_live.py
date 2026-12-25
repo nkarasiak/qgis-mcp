@@ -727,12 +727,36 @@ def test_cartography_layout_fits_its_page(client, setup_test_data):
         # Refused, or failing half-way: no layout is left behind.
         assert "Use a larger page" in create(page_width=60, page_height=60)["message"]
         assert create(title=5)["status"] == "error"
+        for bad in ("abc", float("nan"), float("inf")):
+            refused = create(page_width=bad)
+            assert "page_width must be a number of mm" in refused["message"]
+            assert "internal" not in refused
         layouts = client.send_command("list_layouts")["result"]["layouts"]
         assert name not in [entry["name"] for entry in layouts]
     finally:
         client.send_command("remove_layout", {"layout_name": name})
         if layer:
             client.send_command("remove_layer", {"layer_id": layer})
+
+
+def test_exported_layout_session_replays(client):
+    """#90: the replay links the scale bar to its own map, not the recorded one."""
+    name = f"layout_{uuid.uuid4().hex[:8]}"
+    client.send_command("export_session", {"clear": True})
+    try:
+        made = client.send_command("create_cartography_layout", {"layout_name": name})["result"]
+        bar = {"layout_name": name, "map_item_id": made["items"]["map"]}
+        assert client.send_command("add_layout_scalebar", bar)["status"] == "success"
+        script = client.send_command("export_session")["result"]["script"]
+        client.send_command("remove_layout", {"layout_name": name})
+
+        replay = client.send_command("execute_code", {"code": script})["result"]
+        assert replay["executed"], replay
+        info = client.send_command("get_layout_info", {"layout_name": name})["result"]
+        bars = [i for i in info["items"] if i["type"] == "QgsLayoutItemScaleBar"]
+        assert len(bars) == 2
+    finally:
+        client.send_command("remove_layout", {"layout_name": name})
 
 
 def test_layout_table(client, setup_test_data):

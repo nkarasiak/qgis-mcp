@@ -91,8 +91,13 @@ def test_cartography_layout_does_not_remove_an_existing_layout(server, project, 
     [
         ({"page_width": 60, "page_height": 60}, "Use a larger page"),
         ({"legend_width": 250}, "Use a larger page"),
-        ({"margin": -5}, "cannot be negative"),
-        ({"legend_width": -5}, "cannot be negative"),
+        ({"margin": -5}, "margin must be a number of mm"),
+        ({"legend_width": -5}, "legend_width must be a number of mm"),
+        ({"page_width": "abc"}, "page_width must be a number of mm"),
+        ({"page_width": None}, "page_width must be a number of mm"),
+        ({"page_width": float("nan")}, "page_width must be a number of mm"),
+        ({"page_height": float("inf")}, "page_height must be a number of mm"),
+        ({"margin": True}, "margin must be a number of mm"),
     ],
 )
 def test_cartography_layout_refuses_a_page_without_room_first(
