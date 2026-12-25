@@ -597,7 +597,7 @@ def register_compound_tools(mcp: FastMCP, _send, _confirm_destructive):  # noqa:
             "- clear: layer_id (str)"
             f"{_PARAMS_NOTE}"
         ),
-        annotations=ToolAnnotations(idempotentHint=True),
+        annotations=ToolAnnotations(destructiveHint=False, idempotentHint=True),
     )
     async def selection(
         ctx: Context, action: str, params: dict[str, Any] | None = None
@@ -822,6 +822,7 @@ def register_compound_tools(mcp: FastMCP, _send, _confirm_destructive):  # noqa:
 
     @mcp.tool(
         title="Style",
+        annotations=ToolAnnotations(destructiveHint=True),
         description=(
             "Layer symbology.\n"
             "Actions: set, set_raster\n"
@@ -915,7 +916,7 @@ def register_compound_tools(mcp: FastMCP, _send, _confirm_destructive):  # noqa:
             f"{_PARAMS_NOTE}"
         ),
         # Not read-only: set_extent and set_scale move the canvas.
-        annotations=ToolAnnotations(idempotentHint=True),
+        annotations=ToolAnnotations(destructiveHint=False, idempotentHint=True),
     )
     async def canvas(
         ctx: Context, action: str, params: dict[str, Any] | None = None
@@ -1014,6 +1015,7 @@ def register_compound_tools(mcp: FastMCP, _send, _confirm_destructive):  # noqa:
 
     @mcp.tool(
         title="Render",
+        annotations=ToolAnnotations(destructiveHint=True),
         description=(
             "Rendering, layout authoring and atlas export.\n"
             "Actions: map, label_diagnostics, list_layouts, create_layout, "
@@ -1151,6 +1153,7 @@ def register_compound_tools(mcp: FastMCP, _send, _confirm_destructive):  # noqa:
 
     @mcp.tool(
         title="Processing",
+        annotations=ToolAnnotations(destructiveHint=True),
         description=(
             "QGIS Processing framework.\n"
             "Actions: execute, execute_batch, list_algorithms, get_help, get_providers, "
@@ -1253,6 +1256,7 @@ def register_compound_tools(mcp: FastMCP, _send, _confirm_destructive):  # noqa:
 
     @mcp.tool(
         title="Batch",
+        annotations=ToolAnnotations(destructiveHint=True),
         description=(
             "Execute multiple commands in a single round-trip.\n"
             "Actions: execute\n"
@@ -1288,6 +1292,7 @@ def register_compound_tools(mcp: FastMCP, _send, _confirm_destructive):  # noqa:
 
     @mcp.tool(
         title="Layer Tree",
+        annotations=ToolAnnotations(destructiveHint=False),
         description=(
             "Layer tree structure.\n"
             "Actions: get, create_group, move_to_group\n"
@@ -1354,7 +1359,7 @@ def register_compound_tools(mcp: FastMCP, _send, _confirm_destructive):  # noqa:
             "Project variables.\nActions: get, set\n- get: no params\n- set: key (str), value (str)"
             f"{_PARAMS_NOTE}"
         ),
-        annotations=ToolAnnotations(idempotentHint=True),
+        annotations=ToolAnnotations(destructiveHint=True, idempotentHint=True),
     )
     async def variables(
         ctx: Context, action: str, params: dict[str, Any] | None = None
@@ -1448,6 +1453,7 @@ def register_compound_tools(mcp: FastMCP, _send, _confirm_destructive):  # noqa:
 
     @mcp.tool(
         title="Query",
+        annotations=ToolAnnotations(destructiveHint=True),
         description=(
             "Cross-layer query.\n"
             "Actions: sql, identify\n"
@@ -1535,7 +1541,7 @@ def register_compound_tools(mcp: FastMCP, _send, _confirm_destructive):  # noqa:
             "supported: opacity, name, min_scale, max_scale, scale_visibility"
             f"{_PARAMS_NOTE}"
         ),
-        annotations=ToolAnnotations(idempotentHint=True),
+        annotations=ToolAnnotations(destructiveHint=True, idempotentHint=True),
     )
     async def layer_property(
         ctx: Context, action: str, params: dict[str, Any] | None = None
@@ -1693,6 +1699,7 @@ def register_compound_tools(mcp: FastMCP, _send, _confirm_destructive):  # noqa:
 
     @mcp.tool(
         title="Analysis",
+        annotations=ToolAnnotations(destructiveHint=True),
         description=(
             "Vector and raster analysis.\n"
             "Actions: spatial_join, zonal_statistics, raster_calculator, sample_raster\n"
@@ -1807,7 +1814,7 @@ def register_compound_tools(mcp: FastMCP, _send, _confirm_destructive):  # noqa:
             "- set: layer_id (str)"
             f"{_PARAMS_NOTE}"
         ),
-        annotations=ToolAnnotations(idempotentHint=True),
+        annotations=ToolAnnotations(destructiveHint=False, idempotentHint=True),
     )
     async def active_layer(
         ctx: Context, action: str, params: dict[str, Any] | None = None
