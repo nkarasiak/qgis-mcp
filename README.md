@@ -460,6 +460,7 @@ Thanks to everyone who has contributed code, fixes and ideas to QGIS MCP:
 - [Aaron Wheeler](https://github.com/awheeler262) (@awheeler262)
 - [Bruno Allyf](https://github.com/GeoTractatio) (@GeoTractatio)
 - [@nakamori1024](https://github.com/nakamori1024)
+- [@abdelaalimouid](https://github.com/abdelaalimouid)
 
 See the [full list on GitHub](https://github.com/nkarasiak/qgis-mcp/graphs/contributors). Your name belongs here too: see [CONTRIBUTING.md](CONTRIBUTING.md).
 
