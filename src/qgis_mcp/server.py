@@ -800,7 +800,7 @@ async def create_new_project(ctx: Context, path: str, instance: str | None = Non
 
 @mcp.tool(
     title="Save Project",
-    annotations=ToolAnnotations(idempotentHint=True),
+    annotations=ToolAnnotations(destructiveHint=True, idempotentHint=True),
     description="Save the current project. Optionally specify a new path.",
 )
 async def save_project(ctx: Context, path: str | None = None, instance: str | None = None) -> dict:
@@ -815,6 +815,7 @@ async def save_project(ctx: Context, path: str | None = None, instance: str | No
 
 @mcp.tool(
     title="Create Checkpoint",
+    annotations=ToolAnnotations(destructiveHint=True),
     description="Snapshot the whole project (layers, styles, labels, layouts, map themes, "
     "variables, and the features of memory layers) so restore_checkpoint can return to it. "
     "Take one before a sequence of changes you may want to undo. The user's project file is "
@@ -863,6 +864,7 @@ async def restore_checkpoint(ctx: Context, checkpoint_id: str, instance: str | N
 
 @mcp.tool(
     title="Export Session Script",
+    annotations=ToolAnnotations(destructiveHint=True),
     description="Every command that changed something in this QGIS since the plugin's server "
     "started (read-only calls left out), as a Python script that replays them from the QGIS "
     "Python console. Layer ids are remapped on replay. Returns the script, or writes it to "
@@ -904,6 +906,7 @@ async def get_layers(
 
 @mcp.tool(
     title="Add Vector Layer",
+    annotations=ToolAnnotations(destructiveHint=True),
     description="Add a vector layer (shapefile, GeoJSON, GeoPackage, etc.) to the project.",
 )
 async def add_vector_layer(
@@ -921,7 +924,9 @@ async def add_vector_layer(
 
 
 @mcp.tool(
-    title="Add Raster Layer", description="Add a raster layer (GeoTIFF, etc.) to the project."
+    title="Add Raster Layer",
+    annotations=ToolAnnotations(destructiveHint=True),
+    description="Add a raster layer (GeoTIFF, etc.) to the project.",
 )
 async def add_raster_layer(
     ctx: Context,
@@ -965,6 +970,7 @@ async def find_layer(
 
 @mcp.tool(
     title="Create Memory Layer",
+    annotations=ToolAnnotations(destructiveHint=False),
     description="Create a new in-memory vector layer. geometry_type: Point, LineString, Polygon, "
     "MultiPoint, MultiLineString, MultiPolygon. fields: [{name, type}] where "
     "type is integer, int8, double, string, boolean, date, time, datetime, binary, map.",
@@ -989,7 +995,7 @@ async def create_memory_layer(
 
 @mcp.tool(
     title="Set Layer Visibility",
-    annotations=ToolAnnotations(idempotentHint=True),
+    annotations=ToolAnnotations(destructiveHint=False, idempotentHint=True),
     description="Set a layer's visibility in the layer tree (show/hide on map).",
 )
 async def set_layer_visibility(
@@ -1005,7 +1011,7 @@ async def set_layer_visibility(
 
 @mcp.tool(
     title="Zoom to Layer",
-    annotations=ToolAnnotations(idempotentHint=True),
+    annotations=ToolAnnotations(destructiveHint=False, idempotentHint=True),
     description="Zoom the map canvas to the full extent of the specified layer.",
 )
 async def zoom_to_layer(ctx: Context, layer_id: str, instance: str | None = None) -> dict:
@@ -1168,6 +1174,7 @@ async def update_feature_geometry(
 
 @mcp.tool(
     title="Start Editing",
+    annotations=ToolAnnotations(destructiveHint=False),
     description="Open an edit session on a vector layer. Subsequent add/update/delete calls go to "
     "the undoable edit buffer instead of the data source, until commit_edits or rollback_edits.",
 )
@@ -1177,6 +1184,7 @@ async def start_editing(ctx: Context, layer_id: str, instance: str | None = None
 
 @mcp.tool(
     title="Commit Edits",
+    annotations=ToolAnnotations(destructiveHint=True),
     description="Commit the layer's edit buffer to the data source and close the edit session.",
 )
 async def commit_edits(ctx: Context, layer_id: str, instance: str | None = None) -> dict:
@@ -1212,6 +1220,7 @@ async def get_edit_status(
 
 @mcp.tool(
     title="Undo Edits",
+    annotations=ToolAnnotations(destructiveHint=True),
     description="Undo the last edit operations on a layer (its own undo stack). "
     "Returns how many steps were actually undone.",
 )
@@ -1223,6 +1232,7 @@ async def undo_edits(
 
 @mcp.tool(
     title="Redo Edits",
+    annotations=ToolAnnotations(destructiveHint=True),
     description="Redo previously undone edit operations on a layer.",
 )
 async def redo_edits(
@@ -1236,7 +1246,7 @@ async def redo_edits(
 
 @mcp.tool(
     title="Select Features",
-    annotations=ToolAnnotations(idempotentHint=True),
+    annotations=ToolAnnotations(destructiveHint=False, idempotentHint=True),
     description="Select features in a layer by expression or feature IDs (one or the other, "
     "not both).",
 )
@@ -1267,7 +1277,7 @@ async def get_selection(ctx: Context, layer_id: str, instance: str | None = None
 
 @mcp.tool(
     title="Clear Selection",
-    annotations=ToolAnnotations(idempotentHint=True),
+    annotations=ToolAnnotations(destructiveHint=False, idempotentHint=True),
     description="Clear the selection on a layer.",
 )
 async def clear_selection(ctx: Context, layer_id: str, instance: str | None = None) -> dict:
@@ -1279,6 +1289,7 @@ async def clear_selection(ctx: Context, layer_id: str, instance: str | None = No
 
 @mcp.tool(
     title="Set Layer Style",
+    annotations=ToolAnnotations(destructiveHint=True),
     description="Set symbology. style_type: 'single' (one symbol), 'categorized' (unique values), "
     "'graduated' (numeric ranges). field required for categorized/graduated. "
     "color_ramp: QGIS ramp name (e.g. 'Spectral', 'Viridis', 'Blues'). "
@@ -1306,6 +1317,7 @@ async def set_layer_style(
 
 @mcp.tool(
     title="Set Raster Style",
+    annotations=ToolAnnotations(destructiveHint=True),
     description="Set raster symbology. style_type: 'singleband_pseudocolor' (color ramp over one "
     "band), 'singleband_gray', 'multiband_color' (RGB), 'hillshade'. "
     "min_value/max_value default to the band statistics. "
@@ -1377,7 +1389,7 @@ async def get_canvas_extent(ctx: Context, instance: str | None = None) -> dict[s
 
 @mcp.tool(
     title="Set Canvas Extent",
-    annotations=ToolAnnotations(idempotentHint=True),
+    annotations=ToolAnnotations(destructiveHint=False, idempotentHint=True),
     description="Set the map canvas extent. Coordinates should be in the specified CRS (default: project CRS).",
 )
 async def set_canvas_extent(
@@ -1474,6 +1486,7 @@ async def get_raster_info(
 
 @mcp.tool(
     title="Execute Processing",
+    annotations=ToolAnnotations(destructiveHint=True),
     description="Execute a QGIS Processing algorithm. Use get_algorithm_help to discover parameters. "
     "Layer params accept layer IDs or file paths. Set OUTPUT to 'memory:' for temp layers. "
     "timeout: seconds before the algorithm is cancelled (default 55). Raise it for heavy "
@@ -1521,6 +1534,7 @@ async def execute_processing(
 
 @mcp.tool(
     title="Start Processing Job",
+    annotations=ToolAnnotations(destructiveHint=True),
     description="Run a Processing algorithm as a QGIS background task, with no time limit, "
     "and return its job id at once. QGIS stays usable while it runs. Poll "
     "get_processing_job for progress and the result; cancel_processing_job stops it. Use it "
@@ -1563,7 +1577,7 @@ async def get_processing_job(
 
 @mcp.tool(
     title="Cancel Processing Job",
-    annotations=ToolAnnotations(idempotentHint=True),
+    annotations=ToolAnnotations(destructiveHint=True, idempotentHint=True),
     description="Ask a running background job to stop. Its state turns 'cancelled' once QGIS "
     "has stopped it; outputs it already wrote stay on disk.",
 )
@@ -1609,6 +1623,7 @@ async def get_algorithm_help(
 
 @mcp.tool(
     title="Create Processing Model",
+    annotations=ToolAnnotations(destructiveHint=False),
     description=(
         "Build QGIS Processing Model (.model3) from structured spec; save to user models folder, "
         "register in Processing Toolbox. Only call needed: algorithm discovery + param validation "
@@ -1671,6 +1686,7 @@ async def list_processing_models(ctx: Context, instance: str | None = None) -> d
 
 @mcp.tool(
     title="Run Model",
+    annotations=ToolAnnotations(destructiveHint=True),
     description="Run a Processing model by registered id (e.g. 'model:myflow') or by a "
     ".model3 file path. 'parameters' maps the model's input names to values "
     "(layer ids/paths, numbers, etc.); outputs take the names declared when the model was "
@@ -1712,6 +1728,7 @@ async def get_processing_providers(ctx: Context, instance: str | None = None) ->
 
 @mcp.tool(
     title="Execute Processing Batch",
+    annotations=ToolAnnotations(destructiveHint=True),
     description="Run one algorithm once per parameter dict in 'parameters_list'. "
     "Returns a per-run result with index and success/error status. Use for applying "
     "the same operation over many inputs in a single round-trip. timeout: seconds for the "
@@ -1746,6 +1763,7 @@ async def execute_processing_batch(
 
 @mcp.tool(
     title="Raster Calculator",
+    annotations=ToolAnnotations(destructiveHint=True),
     description="Band math via the QGIS raster calculator. Reference loaded raster layers "
     "in the expression as 'LayerName@band' (e.g. '(\"dem@1\" > 1000) * 1'). Writes a GeoTIFF "
     "to output_path. Output grid, extent and CRS taken from reference_layer (layer id or "
@@ -1769,6 +1787,7 @@ async def raster_calculator(
 
 @mcp.tool(
     title="Zonal Statistics",
+    annotations=ToolAnnotations(destructiveHint=True),
     description="Per-polygon stats from a raster (native:zonalstatisticsfb). "
     "stats int codes: 0=count 1=sum 2=mean 3=median 4=stdev 5=min 6=max "
     "7=range 8=minority 9=majority 10=variety 11=variance (default [0,1,2]). New columns "
@@ -1828,7 +1847,7 @@ async def sample_raster_values(
 
 @mcp.tool(
     title="Export Layer",
-    annotations=ToolAnnotations(idempotentHint=True),
+    annotations=ToolAnnotations(destructiveHint=True, idempotentHint=True),
     description="Export vector/raster to disk; format from output_path extension "
     "(.gpkg, .shp, .geojson, .tif, ...). target_crs (e.g. 'EPSG:4326') reprojects on export. "
     "filter_expression (vector only) exports a subset matching a QGIS expression.",
@@ -1920,6 +1939,7 @@ async def get_unique_values(
 
 @mcp.tool(
     title="Spatial Join",
+    annotations=ToolAnnotations(destructiveHint=True),
     description="Join attributes by location (native:joinattributesbylocation). "
     "predicates int list: 0=intersects 1=contains 2=equals 3=touches 4=overlaps "
     "5=within 6=crosses (default [0]). method: 0=one-to-many 1=first match (default) "
@@ -1963,7 +1983,7 @@ async def spatial_join(
 
 @mcp.tool(
     title="Render Map",
-    annotations=ToolAnnotations(idempotentHint=True),
+    annotations=ToolAnnotations(destructiveHint=True, idempotentHint=True),
     description="Render the current map canvas to an image. Returns the image inline so you can see it. "
     "width and height are in pixels (default 800 x 600, at most 8192 a side). Optionally saves to "
     "a file path on disk.",
@@ -2039,7 +2059,7 @@ async def get_active_layer(ctx: Context, instance: str | None = None) -> dict[st
 
 @mcp.tool(
     title="Set Active Layer",
-    annotations=ToolAnnotations(idempotentHint=True),
+    annotations=ToolAnnotations(destructiveHint=False, idempotentHint=True),
     description="Set the active layer in the QGIS layer panel by layer ID.",
 )
 async def set_active_layer(ctx: Context, layer_id: str, instance: str | None = None) -> dict:
@@ -2058,7 +2078,7 @@ async def get_canvas_scale(ctx: Context, instance: str | None = None) -> dict[st
 
 @mcp.tool(
     title="Set Canvas Scale",
-    annotations=ToolAnnotations(idempotentHint=True),
+    annotations=ToolAnnotations(destructiveHint=False, idempotentHint=True),
     description="Set the map canvas scale and/or rotation. Provide scale as denominator "
     "(e.g. 50000 for 1:50000). Rotation in degrees (0-360).",
 )
@@ -2092,6 +2112,7 @@ async def get_layer_labeling(
 
 @mcp.tool(
     title="Set Layer Labeling",
+    annotations=ToolAnnotations(destructiveHint=True),
     description="Configure labeling for a vector layer. Set enabled=false to disable labels. "
     "Set field_name to the attribute field to label with. Optional: font_size (float), "
     "color (hex like '#000000').",
@@ -2175,6 +2196,7 @@ async def get_layer_crs(ctx: Context, layer_id: str, instance: str | None = None
 
 @mcp.tool(
     title="Set Layer CRS",
+    annotations=ToolAnnotations(destructiveHint=True),
     description="Set the CRS of a layer (e.g. 'EPSG:4326'). This does NOT reproject data - "
     "it only changes how the layer's coordinates are interpreted.",
 )
@@ -2195,6 +2217,7 @@ async def get_bookmarks(ctx: Context, instance: str | None = None) -> dict[str, 
 
 @mcp.tool(
     title="Add Bookmark",
+    annotations=ToolAnnotations(destructiveHint=False),
     description="Add a spatial bookmark to the project for quick navigation. "
     "Provide a name and extent (xmin/ymin/xmax/ymax), in crs when given, else the project "
     "CRS.",
@@ -2244,6 +2267,7 @@ async def get_map_themes(ctx: Context, instance: str | None = None) -> dict[str,
 
 @mcp.tool(
     title="Add Map Theme",
+    annotations=ToolAnnotations(destructiveHint=True),
     description="Create a map theme from the current layer visibility state. "
     "If a theme with this name exists, it will be updated.",
 )
@@ -2262,7 +2286,7 @@ async def remove_map_theme(ctx: Context, name: str, instance: str | None = None)
 
 @mcp.tool(
     title="Apply Map Theme",
-    annotations=ToolAnnotations(idempotentHint=True),
+    annotations=ToolAnnotations(destructiveHint=False, idempotentHint=True),
     description="Apply a map theme - restores the layer visibility state saved in the theme.",
 )
 async def apply_map_theme(ctx: Context, name: str, instance: str | None = None) -> dict:
@@ -2271,6 +2295,7 @@ async def apply_map_theme(ctx: Context, name: str, instance: str | None = None) 
 
 @mcp.tool(
     title="Set Project CRS",
+    annotations=ToolAnnotations(destructiveHint=True),
     description="Set the project coordinate reference system (e.g. 'EPSG:4326', 'EPSG:3857'). "
     "This changes how layers are projected on the map canvas.",
 )
@@ -2284,6 +2309,7 @@ async def set_project_crs(ctx: Context, crs: str, instance: str | None = None) -
 
 @mcp.tool(
     title="Batch Commands",
+    annotations=ToolAnnotations(destructiveHint=True),
     description="Execute multiple commands in a single round-trip. Each command is "
     '{"type": "<command_name>", "params": {...}}. Destructive commands '
     f"({', '.join(sorted(BATCH_BLOCKED_COMMANDS))}) "
@@ -2315,7 +2341,7 @@ async def list_layouts(ctx: Context, instance: str | None = None) -> dict[str, A
 
 @mcp.tool(
     title="Export Layout",
-    annotations=ToolAnnotations(idempotentHint=True),
+    annotations=ToolAnnotations(destructiveHint=True, idempotentHint=True),
     description="Export a print layout to file. format: 'pdf', 'png', 'jpg', 'svg' "
     "(default: the file extension, else pdf). "
     "dpi: resolution (default 300).",
@@ -2420,6 +2446,7 @@ async def get_layer_tree(ctx: Context, instance: str | None = None) -> dict[str,
 
 @mcp.tool(
     title="Create Layer Group",
+    annotations=ToolAnnotations(destructiveHint=False),
     description="Create a new layer group in the layer tree. "
     "Optionally specify a parent group name.",
 )
@@ -2435,7 +2462,11 @@ async def create_layer_group(
     return await _send("create_layer_group", params, instance=instance)
 
 
-@mcp.tool(title="Move Layer to Group", description="Move a layer into a layer group by group name.")
+@mcp.tool(
+    title="Move Layer to Group",
+    annotations=ToolAnnotations(destructiveHint=False),
+    description="Move a layer into a layer group by group name.",
+)
 async def move_layer_to_group(
     ctx: Context,
     layer_id: str,
@@ -2452,7 +2483,7 @@ async def move_layer_to_group(
 
 @mcp.tool(
     title="Set Layer Property",
-    annotations=ToolAnnotations(idempotentHint=True),
+    annotations=ToolAnnotations(destructiveHint=True, idempotentHint=True),
     description="Set a layer property. Supported properties: opacity (0.0-1.0), name (string), "
     "min_scale, max_scale (float), scale_visibility (bool).",
 )
@@ -2499,7 +2530,7 @@ async def get_project_variables(ctx: Context, instance: str | None = None) -> di
 
 @mcp.tool(
     title="Set Project Variable",
-    annotations=ToolAnnotations(idempotentHint=True),
+    annotations=ToolAnnotations(destructiveHint=True, idempotentHint=True),
     description="Set a project-level variable. Variables are accessible in expressions as @key.",
 )
 async def set_project_variable(
@@ -2611,6 +2642,7 @@ async def list_connections(
 
 @mcp.tool(
     title="Create PostgreSQL Connection",
+    annotations=ToolAnnotations(destructiveHint=False),
     description="Validate and save a new PostgreSQL Browser-panel connection. Passwords are never "
     "accepted: credentials come from a QGIS Authentication Manager configuration, from the libpq "
     "service file (pg_service.conf), or both. connection_mode selects which parameters are "
@@ -2679,6 +2711,7 @@ async def list_connection_tables(
 
 @mcp.tool(
     title="Add Layer from Connection",
+    annotations=ToolAnnotations(destructiveHint=True),
     description="Load a table from a saved connection as a project layer. Pass table (+ schema), "
     "or sql to build a query layer executed by the database. For a SQL layer, geometry_column "
     "and primary_key may be needed for QGIS to map/identify the result.",
@@ -2776,6 +2809,7 @@ async def execute_connection_sql(
 
 @mcp.tool(
     title="Add Web Layer",
+    annotations=ToolAnnotations(destructiveHint=False),
     description="Add a web layer (XYZ, WMS, WFS) to the project. service: 'xyz', 'wms', 'wfs'. "
     "crs is optional and only meaningful for wms ('crs=' in the uri) and wfs ('srsname='): "
     "leave it unset to take whatever the service serves natively. XYZ tiles are always "
@@ -2801,6 +2835,7 @@ async def add_web_layer(
 
 @mcp.tool(
     title="Add Table Join",
+    annotations=ToolAnnotations(destructiveHint=False),
     description="Add a table join to a vector layer.",
 )
 async def add_table_join(
@@ -2824,6 +2859,7 @@ async def add_table_join(
 
 @mcp.tool(
     title="Add Field",
+    annotations=ToolAnnotations(destructiveHint=False),
     description="Add a new field to a vector layer. field_type: 'string', 'int', 'double', "
     "'bool', 'date', 'datetime'. Inside an edit session the change is buffered (undoable, "
     "discarded by rollback); otherwise it is written straight to the data source.",
@@ -2870,6 +2906,7 @@ async def delete_field(
 
 @mcp.tool(
     title="Rename Field",
+    annotations=ToolAnnotations(destructiveHint=True),
     description="Rename a field in a vector layer. Inside an edit session the change is "
     "buffered (undoable, discarded by rollback).",
 )
@@ -2889,6 +2926,7 @@ async def rename_field(
 
 @mcp.tool(
     title="Apply Style QML",
+    annotations=ToolAnnotations(destructiveHint=True),
     description=(
         "Apply a QGIS QML style to a layer, from a file (path) or inline QML text (qml); pass "
         "exactly one. Use it for styles the other styling tools do not model (rule-based "
@@ -2915,6 +2953,7 @@ async def apply_style_qml(
 
 @mcp.tool(
     title="Save Style QML",
+    annotations=ToolAnnotations(destructiveHint=True),
     description="Save a layer's style to a QGIS QML file.",
 )
 async def save_style_qml(
@@ -2928,6 +2967,7 @@ async def save_style_qml(
 
 @mcp.tool(
     title="Create Layout",
+    annotations=ToolAnnotations(destructiveHint=False),
     description="Create a new print layout.",
 )
 async def create_layout(ctx: Context, name: str, instance: str | None = None) -> dict:
@@ -2936,6 +2976,7 @@ async def create_layout(ctx: Context, name: str, instance: str | None = None) ->
 
 @mcp.tool(
     title="Create Cartography Layout",
+    annotations=ToolAnnotations(destructiveHint=False),
     description="Create a complete print layout in one call: map of the canvas extent, north "
     "arrow, scale bar and legend, plus title, subtitle and source text when given. Sizes in mm "
     "(default A4 landscape, 297 x 210; A3 is 420 x 297); legend_width=0 leaves the legend out. "
@@ -2974,6 +3015,7 @@ async def create_cartography_layout(
 
 @mcp.tool(
     title="Add Layout Map",
+    annotations=ToolAnnotations(destructiveHint=False),
     description="Add a map item to a print layout at specified position and size (in millimeters).",
 )
 async def add_layout_map(
@@ -3008,6 +3050,7 @@ async def get_layout_info(
 
 @mcp.tool(
     title="Add Layout Label",
+    annotations=ToolAnnotations(destructiveHint=False),
     description="Add a text label to a print layout (mm). text may contain [% expression %] "
     "for dynamic content. color is hex (e.g. '#000000').",
 )
@@ -3041,6 +3084,7 @@ async def add_layout_label(
 
 @mcp.tool(
     title="Add Layout Legend",
+    annotations=ToolAnnotations(destructiveHint=False),
     description="Add a legend to a print layout, linked to a map item (defaults to the first "
     "map item). Position/size in mm.",
 )
@@ -3072,6 +3116,7 @@ async def add_layout_legend(
 
 @mcp.tool(
     title="Add Layout Scale Bar",
+    annotations=ToolAnnotations(destructiveHint=False),
     description="Add a scale bar to a print layout, linked to a map item. style e.g. "
     "'Single Box', 'Double Box', 'Line Ticks Up', 'Numeric'.",
 )
@@ -3103,6 +3148,7 @@ async def add_layout_scalebar(
 
 @mcp.tool(
     title="Add Layout Picture",
+    annotations=ToolAnnotations(destructiveHint=False),
     description="Add a picture or SVG (logo, north arrow) to a print layout. path is an image "
     "or SVG file path. Position/size in mm.",
 )
@@ -3132,6 +3178,7 @@ async def add_layout_picture(
 
 @mcp.tool(
     title="Add Layout Table",
+    annotations=ToolAnnotations(destructiveHint=False),
     description="Add an attribute table for a vector layer to a print layout. "
     "max_rows caps the number of features shown. Position/size in mm.",
 )
@@ -3163,6 +3210,7 @@ async def add_layout_table(
 
 @mcp.tool(
     title="Configure Atlas",
+    annotations=ToolAnnotations(destructiveHint=True),
     description="Configure a print layout's atlas: coverage_layer (vector layer id) drives one "
     "page per feature. Optional page_name_expression, filter_expression, sort_expression.",
 )
@@ -3192,7 +3240,7 @@ async def configure_atlas(
 
 @mcp.tool(
     title="Export Atlas",
-    annotations=ToolAnnotations(idempotentHint=True),
+    annotations=ToolAnnotations(destructiveHint=True, idempotentHint=True),
     description="Export a configured atlas. format 'pdf' writes a single multi-page file at "
     "output_path; image formats ('png','jpg','tif') write one file per feature into the "
     "output_path directory. Call configure_atlas first.",
@@ -3232,6 +3280,7 @@ async def remove_layout(ctx: Context, layout_name: str, instance: str | None = N
 
 @mcp.tool(
     title="Execute SQL",
+    annotations=ToolAnnotations(destructiveHint=True),
     description="SQL across loaded layers via a virtual layer; reference layers by name in "
     "FROM/JOIN. as_layer=True registers the result as a new layer (set geometry_field for "
     "spatial output); else returns rows inline, capped by limit (default 1000, negative for all) "
@@ -3314,6 +3363,7 @@ async def identify_features(
 
 @mcp.tool(
     title="Duplicate Layer",
+    annotations=ToolAnnotations(destructiveHint=False),
     description="Duplicate a layer (including its style) under a new name.",
 )
 async def duplicate_layer(
@@ -3331,7 +3381,7 @@ async def duplicate_layer(
 
 @mcp.tool(
     title="Set Layer Order",
-    annotations=ToolAnnotations(idempotentHint=True),
+    annotations=ToolAnnotations(destructiveHint=False, idempotentHint=True),
     description="Reorder layer tree nodes; tree order is draw order. layer_ids is the ordered "
     "list of layer ids from top (drawn last) to bottom; unlisted layers keep their slots. "
     "Clears any custom draw order (it freezes a snapshot list - layers added later would "
