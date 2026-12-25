@@ -1470,6 +1470,55 @@ def test_processing_run_that_writes_its_output_still_succeeds(client, sample_ras
     assert any("outside" in w for w in resp["result"]["warnings"]), resp["result"]
 
 
+def test_raster_calculator_takes_its_grid_from_the_expression(client, sample_raster):
+    """#86: another raster in the project, first by layer id, lent its grid instead."""
+    out_dir = os.path.dirname(sample_raster)
+    small = os.path.join(out_dir, "small.tif")
+    resp = client.send_command(
+        "execute_processing",
+        {
+            "algorithm": "gdal:translate",
+            "parameters": {"INPUT": sample_raster, "EXTRA": "-srcwin 0 0 5 5", "OUTPUT": small},
+        },
+        timeout=60,
+    )
+    assert resp["status"] == "success", resp
+    ids = []
+    try:
+        for path, name in ((small, "a-calc"), (sample_raster, "z-calc"), (small, "calc")):
+            resp = client.send_command("add_raster_layer", {"path": path, "name": name})
+            assert resp["status"] == "success", resp
+            ids.append(resp["result"]["id"])
+
+        def calc(expression):
+            out = os.path.join(out_dir, "calc.tif")
+            return client.send_command(
+                "raster_calculator", {"expression": expression, "output_path": out}, timeout=60
+            )
+
+        for expression in ('"z-calc@1" * 2', "log10(z-calc@1)", '"z-calc@1" + "z-calc@1"'):
+            resp = calc(expression)
+            assert resp["status"] == "success", (expression, resp)
+            assert resp["result"]["reference_layer"] == "z-calc", (expression, resp)
+            assert "warnings" not in resp["result"], (expression, resp)
+
+        resp = calc('"z-calc@1" + "a-calc@1"')
+        assert resp["result"]["reference_layer"] == "z-calc", resp
+        assert "a-calc had another grid" in resp["result"]["warnings"][0], resp
+
+        for expression, message in (
+            ("1 + 1", "pass reference_layer"),
+            ('"nope@1" * 2', "No loaded raster band matches nope@1"),
+            ('"z-calc@1" +', "Invalid raster calculator expression"),
+        ):
+            resp = calc(expression)
+            assert resp["status"] == "error", (expression, resp)
+            assert message in resp["message"], (expression, resp)
+    finally:
+        for layer_id in ids:
+            client.send_command("remove_layer", {"layer_id": layer_id})
+
+
 def test_processing_batch_reports_the_run_that_failed(client, sample_raster):
     """Same gap in execute_processing_batch: every index came back as success."""
     out_dir = os.path.dirname(sample_raster)
