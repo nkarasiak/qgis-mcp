@@ -63,6 +63,49 @@ def test_create_layout_refuses_a_duplicate_name(server, project, CommandError):
         server.create_layout("A")
 
 
+def test_cartography_layout_is_removed_again_when_a_part_fails(server, project, monkeypatch):
+    def failing(*args, **kwargs):
+        raise RuntimeError("no scale bar today")
+
+    monkeypatch.setattr(server, "add_layout_scalebar", failing)
+    manager = project.layoutManager.return_value
+
+    with pytest.raises(RuntimeError, match="no scale bar"):
+        server.create_cartography_layout("A")
+
+    manager.removeLayout.assert_called_once_with(manager.layoutByName.return_value)
+
+
+def test_cartography_layout_does_not_remove_an_existing_layout(server, project, CommandError):
+    manager = project.layoutManager.return_value
+    manager.addLayout.return_value = False
+
+    with pytest.raises(CommandError, match="Could not add layout 'A'"):
+        server.create_cartography_layout("A")
+
+    manager.removeLayout.assert_not_called()
+
+
+@pytest.mark.parametrize(
+    ("params", "message"),
+    [
+        ({"page_width": 60, "page_height": 60}, "Use a larger page"),
+        ({"legend_width": 250}, "Use a larger page"),
+        ({"margin": -5}, "cannot be negative"),
+        ({"legend_width": -5}, "cannot be negative"),
+    ],
+)
+def test_cartography_layout_refuses_a_page_without_room_first(
+    server, project, CommandError, params, message
+):
+    manager = project.layoutManager.return_value
+
+    with pytest.raises(CommandError, match=message):
+        server.create_cartography_layout("A", **params)
+
+    manager.addLayout.assert_not_called()
+
+
 class FakeMap:
     def __init__(self, item_id):
         self._id = item_id

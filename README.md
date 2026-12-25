@@ -2,7 +2,7 @@
 
 Connect [QGIS](https://qgis.org/) to any AI agent that speaks the [Model Context Protocol (MCP)](https://modelcontextprotocol.io/), so the agent drives QGIS directly: manage layers, edit features, run processing algorithms, render maps, and more.
 
-126 MCP tools covering layer management, feature editing, processing, rendering, styling, layout & atlas authoring, cross-layer SQL, plugin development, and system management. Compatible with QGIS 3.28–4.x. Model and client agnostic: any MCP client works, among them Claude Code, Codex CLI, Gemini CLI, Qwen Code, Kimi Code CLI, GitHub Copilot CLI, opencode, LM Studio, Claude Desktop, Cursor, VS Code, Windsurf, Zed, and more.
+127 MCP tools covering layer management, feature editing, processing, rendering, styling, layout & atlas authoring, cross-layer SQL, plugin development, and system management. Compatible with QGIS 3.28–4.x. Model and client agnostic: any MCP client works, among them Claude Code, Codex CLI, Gemini CLI, Qwen Code, Kimi Code CLI, GitHub Copilot CLI, opencode, LM Studio, Claude Desktop, Cursor, VS Code, Windsurf, Zed, and more.
 
 ## Architecture
 
@@ -317,7 +317,7 @@ The plugin's **Setup & Configurator** writes a different archive: the release ta
 
 After updating the plugin, click **Stop / Start** in the QGIS MCP dock widget (or reload via `Plugins` > `QGIS MCP` > `Reload Plugin`) to load the new code without restarting QGIS.
 
-## Tools (126)
+## Tools (127)
 
 | Category | Tools |
 |----------|-------|
@@ -333,7 +333,7 @@ After updating the plugin, click **Stop / Start** in the QGIS MCP dock widget (o
 | **Processing** | `execute_processing`, `execute_processing_batch`, `list_processing_algorithms`, `get_algorithm_help`, `get_processing_providers`, `create_processing_model`, `list_processing_models`, `run_model`, `start_processing_job`, `get_processing_job`, `cancel_processing_job` |
 | **Session** | `create_checkpoint`, `list_checkpoints`, `restore_checkpoint`, `export_session` |
 | **Analysis** | `raster_calculator`, `zonal_statistics`, `sample_raster_values`, `spatial_join` |
-| **Layouts** | `list_layouts`, `export_layout`, `create_layout`, `add_layout_map`, `add_layout_label`, `add_layout_legend`, `add_layout_scalebar`, `add_layout_picture`, `add_layout_table`, `get_layout_info`, `remove_layout` |
+| **Layouts** | `list_layouts`, `export_layout`, `create_layout`, `create_cartography_layout`, `add_layout_map`, `add_layout_label`, `add_layout_legend`, `add_layout_scalebar`, `add_layout_picture`, `add_layout_table`, `get_layout_info`, `remove_layout` |
 | **Atlas** | `configure_atlas`, `export_atlas` |
 | **Query** | `execute_sql`, `evaluate_expression`, `identify_features` |
 | **Layer tree** | `get_layer_tree`, `create_layer_group`, `move_layer_to_group`, `duplicate_layer`, `set_layer_order` |
@@ -369,7 +369,7 @@ Groups: `system`, `project`, `layer`, `features`, `selection`, `style`, `canvas`
 | `QGIS_MCP_TRANSPORT` | `stdio` | MCP transport: `stdio` or `streamable-http` |
 | `QGIS_MCP_LOG_FILE` | `~/.local/share/qgis-mcp/server.log` | Log file path (empty to disable) |
 | `QGIS_MCP_LOG_LEVEL` | `INFO` | File log level |
-| `QGIS_MCP_TOOL_MODE` | `granular` | `granular` (126 tools) or `compound` (27 grouped) |
+| `QGIS_MCP_TOOL_MODE` | `granular` | `granular` (127 tools) or `compound` (27 grouped) |
 | `QGIS_MCP_AUTO_CONFIRM` | on | Confirmation elicitation on destructive tools (`execute_code`, `remove_layer`, `delete_features`, `update_features`, `field_calculator`, `load_project`, ...) is skipped by default: your client already asks before running them, so it was a second prompt for the same call. Set to `0`/`false`/`no`/`off` to elicit anyway - worth it only for a client that runs tools unattended. The client must support MCP elicitation: if it does not, or its prompt fails, these tools refuse to run. They are also refused inside `batch_commands` while this is off. |
 | `QGIS_MCP_MAX_ROWS` | _(unset)_ | Set in QGIS's environment: the most rows one call may return (`get_layer_features`, `get_unique_values`, `identify_features`, `execute_sql`, `execute_connection_sql`). A larger `limit`, or `-1`, is refused rather than trimmed; a call that does not say gets the cap. |
 | `QGIS_MCP_MAX_IMAGE_SIDE` | _(unset)_ | Set in QGIS's environment: the largest `width` or `height` `render_map` may return, in pixels. Same rule: larger is refused, unspecified gets the cap. |
@@ -461,6 +461,7 @@ Thanks to everyone who has contributed code, fixes and ideas to QGIS MCP:
 - [Bruno Allyf](https://github.com/GeoTractatio) (@GeoTractatio)
 - [@nakamori1024](https://github.com/nakamori1024)
 - [@abdelaalimouid](https://github.com/abdelaalimouid)
+- [@Ahmad-Akram7](https://github.com/Ahmad-Akram7)
 
 See the [full list on GitHub](https://github.com/nkarasiak/qgis-mcp/graphs/contributors). Your name belongs here too: see [CONTRIBUTING.md](CONTRIBUTING.md).
 

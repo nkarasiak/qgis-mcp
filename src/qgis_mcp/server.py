@@ -2939,6 +2939,44 @@ async def create_layout(ctx: Context, name: str, instance: str | None = None) ->
 
 
 @mcp.tool(
+    title="Create Cartography Layout",
+    description="Create a complete print layout in one call: map of the canvas extent, north "
+    "arrow, scale bar and legend, plus title, subtitle and source text when given. Sizes in mm "
+    "(default A4 landscape, 297 x 210; A3 is 420 x 297); legend_width=0 leaves the legend out. "
+    "Returns each item's uuid, and warnings when the legend does not fit. Export it with "
+    "export_layout.",
+)
+async def create_cartography_layout(
+    ctx: Context,
+    layout_name: str,
+    title: str | None = None,
+    subtitle: str | None = None,
+    source: str | None = None,
+    page_width: float = 297.0,
+    page_height: float = 210.0,
+    margin: float = 10.0,
+    legend_width: float = 60.0,
+    instance: str | None = None,
+) -> dict:
+    return await _send(
+        "create_cartography_layout",
+        with_optional(
+            {
+                "layout_name": layout_name,
+                "page_width": page_width,
+                "page_height": page_height,
+                "margin": margin,
+                "legend_width": legend_width,
+            },
+            title=title,
+            subtitle=subtitle,
+            source=source,
+        ),
+        instance=instance,
+    )
+
+
+@mcp.tool(
     title="Add Layout Map",
     description="Add a map item to a print layout at specified position and size (in millimeters).",
 )
@@ -3540,7 +3578,7 @@ def llms_context_resource() -> str:
 
 ## Overview
 QGIS MCP connects QGIS Desktop to LLMs via the Model Context Protocol.
-126 tools for project management, layer operations, feature editing, styling, processing, and more.
+127 tools for project management, layer operations, feature editing, styling, processing, and more.
 
 ## Quick Start
 1. `ping` - verify connectivity
@@ -3571,7 +3609,7 @@ QGIS MCP connects QGIS Desktop to LLMs via the Model Context Protocol.
 - **Rendering**: render_map (re-render to image), get_canvas_screenshot (fast grab)
 - **Code**: execute_code (arbitrary PyQGIS)
 - **Batch**: batch_commands (multiple commands in one round-trip)
-- **Layouts**: list_layouts, export_layout, create_layout, add_layout_map, add_layout_label, add_layout_legend, add_layout_scalebar, add_layout_picture, add_layout_table, get_layout_info, remove_layout
+- **Layouts**: list_layouts, export_layout, create_layout, create_cartography_layout, add_layout_map, add_layout_label, add_layout_legend, add_layout_scalebar, add_layout_picture, add_layout_table, get_layout_info, remove_layout
 - **Atlas**: configure_atlas (coverage layer), export_atlas (one page per feature)
 - **Query**: execute_sql (SQL across layers via virtual layer), evaluate_expression (scalar/aggregate), identify_features (features at a point)
 - **Layer mgmt**: duplicate_layer, set_layer_order
@@ -3629,7 +3667,7 @@ instances (default: unset = a single instance named "default" from QGIS_MCP_HOST
 - QGIS_MCP_TRANSPORT - "stdio" (default) or "streamable-http"
 - QGIS_MCP_HTTP_TOKEN - bearer token the streamable-http endpoint requires ("Authorization: Bearer <token>"); mandatory there when QGIS_MCP_TOKEN is set (default: unset = no auth)
 - QGIS_MCP_MODE - "restricted" allows only read-only tools; QGIS_MCP_ALLOW / QGIS_MCP_DENY (comma-separated command names) adjust it. Set it in QGIS too (default: unset = everything)
-- QGIS_MCP_TOOL_MODE - "granular" (default, 126 tools) or "compound" (27 grouped tools)
+- QGIS_MCP_TOOL_MODE - "granular" (default, 127 tools) or "compound" (27 grouped tools)
 - QGIS_MCP_LOG_FILE - log file path (default: ~/.local/share/qgis-mcp/server.log)
 - QGIS_MCP_LOG_LEVEL - file log level (default: INFO)
 """

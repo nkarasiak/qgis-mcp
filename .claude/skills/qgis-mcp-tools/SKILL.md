@@ -3,7 +3,7 @@ name: qgis-mcp-tools
 description: Reference for all qgis-mcp MCP tools, resources, and prompts (names, titles, annotations, descriptions). Use when adding/modifying an MCP tool, explaining what a tool does, or checking tool annotations (readOnly/destructive/idempotent).
 ---
 
-# MCP Tools (126 total)
+# MCP Tools (127 total)
 
 | Tool | Title | Annotations | Description |
 |---|---|---|---|
@@ -132,6 +132,7 @@ description: Reference for all qgis-mcp MCP tools, resources, and prompts (names
 | `rename_field` | Rename Field | - | Rename a field on a vector layer |
 | `delete_field` | Delete Field | destructive | Delete a field from a vector layer |
 | `create_layout` | Create Layout | - | Create a new print layout |
+| `create_cartography_layout` | Create Cartography Layout | - | Complete layout in one call: canvas-extent map, north arrow, scale bar, legend, optional title/subtitle/source; page size in mm (default A4 landscape), `warnings` when the legend outgrows its place; removed again if any part fails |
 | `add_layout_map` | Add Layout Map | - | Add a map item to a layout at a position and size (mm) |
 
 ## MCP Resources
@@ -161,7 +162,7 @@ description: Reference for all qgis-mcp MCP tools, resources, and prompts (names
 - **MCP Logging**: Long-running tools (`execute_processing`, `render_map`, `execute_code`) and notable operations (`load_project`, `reload_plugin`) send `ctx.info()` status messages to the client.
 - **Elicitation**: With `QGIS_MCP_AUTO_CONFIRM=0`, destructive tools (`remove_layer`, `delete_features`, `update_features`, `update_feature_geometry`, `field_calculator`, `delete_field`, `remove_layout`, `set_setting`, `execute_code`, `rollback_edits`, `load_project`, `create_new_project`, `restore_checkpoint`, `execute_connection_sql`, `import_layer_to_connection` when `overwrite`) ask for user confirmation via `ctx.elicit()`, showing what will run. `batch` cannot bypass the prompt: these commands are in `BATCH_BLOCKED_COMMANDS`, or in `BATCH_BLOCKED_WHEN_CONFIRMING` when batching them is fine without the setting. Fail-closed: the tool refuses if the client doesn't support elicitation or its prompt fails.
 - **Completions**: `layer_id` arguments support auto-completion from available layers.
-- **Tool Titles**: All 126 tools have human-readable `title=` for better display in Claude Desktop / Cursor.
+- **Tool Titles**: All 127 tools have human-readable `title=` for better display in Claude Desktop / Cursor.
 - **Tool Annotations**: `readOnly`, `destructive`, `idempotent` hints via `ToolAnnotations`.
 - **Streamable HTTP**: Set `QGIS_MCP_TRANSPORT=streamable-http` for remote/multi-client support.
 - **Compound Tool Mode**: Set `QGIS_MCP_TOOL_MODE=compound` to replace the granular tools with 27 grouped tools (full parity: every granular command is reachable via an action), reducing schema overhead per LLM turn. Each compound tool takes `action` (str, required) plus `params` (object, optional) holding that action's parameters - e.g. `{"action": "load", "params": {"path": "/data/x.qgz"}}`. Handlers must never use `**kwargs`: FastMCP/pydantic cannot express variadic kwargs in JSON Schema and degrades them to a single required string (issue #24).

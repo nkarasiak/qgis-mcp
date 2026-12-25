@@ -680,6 +680,61 @@ def test_layout_build_and_inspect(client):
     assert client.send_command("remove_layout", {"layout_name": name})["status"] == "success"
 
 
+def test_cartography_layout_fits_its_page(client, setup_test_data):
+    """#79: items were placed for a page size that was never set, partly off the page."""
+    name = f"layout_{uuid.uuid4().hex[:8]}"
+    long_name = "a layer name far too long to fit in the legend strip of any page"
+
+    def create(**params):
+        return client.send_command("create_cartography_layout", {"layout_name": name, **params})
+
+    layer = None
+    try:
+        for width, height in ((297, 210), (210, 297), (420, 297)):
+            resp = create(title="T", subtitle="S", source="C", page_width=width, page_height=height)
+            assert resp["status"] == "success", resp
+            assert set(resp["result"]["items"]) == {
+                "map",
+                "title",
+                "subtitle",
+                "north_arrow",
+                "scalebar",
+                "source",
+                "legend",
+            }
+            items = client.send_command("get_layout_info", {"layout_name": name})["result"]["items"]
+            page = next(i for i in items if i["type"] == "QgsLayoutItemPage")
+            assert (page["width"], page["height"]) == (width, height)
+            for item in items:
+                assert item["x"] >= 0 and item["x"] + item["width"] <= width + 0.1, item
+                assert item["y"] >= 0 and item["y"] + item["height"] <= height + 0.1, item
+            duplicate = create()
+            assert duplicate["status"] == "error", "an existing layout must be left alone"
+            assert (
+                client.send_command("remove_layout", {"layout_name": name})["status"] == "success"
+            )
+
+        layer = client.send_command(
+            "create_memory_layer", {"name": long_name, "geometry_type": "Point"}
+        )["result"]["id"]
+        assert "The legend needs" in create()["result"]["warnings"][0]
+        client.send_command("remove_layout", {"layout_name": name})
+        bare = create(legend_width=0)["result"]
+        assert set(bare["items"]) == {"map", "north_arrow", "scalebar"}
+        assert "warnings" not in bare
+        client.send_command("remove_layout", {"layout_name": name})
+
+        # Refused, or failing half-way: no layout is left behind.
+        assert "Use a larger page" in create(page_width=60, page_height=60)["message"]
+        assert create(title=5)["status"] == "error"
+        layouts = client.send_command("list_layouts")["result"]["layouts"]
+        assert name not in [entry["name"] for entry in layouts]
+    finally:
+        client.send_command("remove_layout", {"layout_name": name})
+        if layer:
+            client.send_command("remove_layer", {"layer_id": layer})
+
+
 def test_layout_table(client, setup_test_data):
     name = f"layout_{uuid.uuid4().hex[:8]}"
     client.send_command("create_layout", {"name": name})

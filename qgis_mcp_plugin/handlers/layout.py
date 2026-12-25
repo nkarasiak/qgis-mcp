@@ -84,7 +84,141 @@ class LayoutHandlers:
         map_item.attemptResize(QgsLayoutSize(width, height))
         map_item.zoomToExtent(self.iface.mapCanvas().extent())
         layout.addLayoutItem(map_item)
-        return {"ok": True}
+        return {"ok": True, "uuid": map_item.uuid()}
+
+    # Millimetres, for create_cartography_layout.
+    _LAYOUT_GAP = 4
+    _TITLE_HEIGHT = 12
+    _SUBTITLE_HEIGHT = 8
+    _FOOTER_HEIGHT = 16
+    _ARROW_SIZE = 15
+    _MIN_MAP_SIDE = 40
+    _NORTH_ARROW = ":/images/north_arrows/layout_default_north_arrow.svg"
+
+    @command
+    def create_cartography_layout(
+        self,
+        layout_name,
+        title=None,
+        subtitle=None,
+        source=None,
+        page_width=297.0,
+        page_height=210.0,
+        margin=10.0,
+        legend_width=60.0,
+        **kwargs,
+    ):
+        """Create a print layout with map, title, legend, scale bar and north arrow.
+
+        The map shows the canvas extent. Sizes are in mm; legend_width=0 leaves the
+        legend out. The layout is removed again if any part of it fails.
+        """
+        gap = self._LAYOUT_GAP
+        top = margin
+        title_y = top
+        top += self._TITLE_HEIGHT if title else 0
+        subtitle_y = top
+        top += self._SUBTITLE_HEIGHT if subtitle else 0
+        footer_y = page_height - margin - self._FOOTER_HEIGHT
+        inner_width = page_width - 2 * margin
+        map_width = inner_width - (legend_width + gap if legend_width else 0)
+        map_height = footer_y - gap - top
+        if margin < 0 or legend_width < 0:
+            raise CommandError("margin and legend_width cannot be negative")
+        if min(map_width, map_height) < self._MIN_MAP_SIDE:
+            raise CommandError(
+                f"A {page_width:g} x {page_height:g} mm page leaves {map_width:g} x "
+                f"{map_height:g} mm for the map, less than {self._MIN_MAP_SIDE} mm a side. "
+                "Use a larger page, or a smaller margin or legend_width (0 = no legend)."
+            )
+
+        self.create_layout(layout_name)
+        try:
+            layout = self._get_layout(layout_name)
+            layout.pageCollection().page(0).setPageSize(QgsLayoutSize(page_width, page_height))
+            items = {
+                "map": self.add_layout_map(layout_name, margin, top, map_width, map_height)["uuid"]
+            }
+            layout.itemByUuid(items["map"]).setFrameEnabled(True)
+            if title:
+                items["title"] = self.add_layout_label(
+                    layout_name, title, margin, title_y, inner_width, self._TITLE_HEIGHT, 24
+                )["uuid"]
+            if subtitle:
+                items["subtitle"] = self.add_layout_label(
+                    layout_name,
+                    subtitle,
+                    margin,
+                    subtitle_y,
+                    inner_width,
+                    self._SUBTITLE_HEIGHT,
+                    14,
+                )["uuid"]
+            items["north_arrow"] = self.add_layout_picture(
+                layout_name,
+                self._NORTH_ARROW,
+                margin + map_width - self._ARROW_SIZE - 2,
+                top + 2,
+                self._ARROW_SIZE,
+                self._ARROW_SIZE,
+            )["uuid"]
+            # Linked, so it turns with the map.
+            layout.itemByUuid(items["north_arrow"]).setLinkedMap(layout.itemByUuid(items["map"]))
+            items["scalebar"] = self.add_layout_scalebar(
+                layout_name, items["map"], margin, footer_y, map_width / 2, self._FOOTER_HEIGHT
+            )["uuid"]
+            if source:
+                source_x = margin + map_width / 2 + gap
+                items["source"] = self.add_layout_label(
+                    layout_name,
+                    source,
+                    source_x,
+                    footer_y,
+                    page_width - margin - source_x,
+                    self._FOOTER_HEIGHT,
+                    8,
+                )["uuid"]
+            warnings = []
+            if legend_width:
+                items["legend"] = self.add_layout_legend(
+                    layout_name,
+                    items["map"],
+                    margin + map_width + gap,
+                    top,
+                    legend_width,
+                    map_height,
+                )["uuid"]
+                warnings = self._legend_overflow(
+                    layout.itemByUuid(items["legend"]), legend_width, map_height
+                )
+        except Exception:
+            self.remove_layout(layout_name)
+            raise
+        return {
+            "ok": True,
+            "name": layout_name,
+            "page": {"width": page_width, "height": page_height},
+            "items": items,
+            **({"warnings": warnings, "warning_count": len(warnings)} if warnings else {}),
+        }
+
+    @staticmethod
+    def _legend_overflow(legend, width, height):
+        """A legend grows to fit its entries: say so when it will outgrow its place.
+
+        The item only takes its real size when it is painted, so ask the renderer.
+        """
+        from qgis.core import QgsLayoutUtils, QgsLegendRenderer
+
+        context = QgsLayoutUtils.createRenderContextForLayout(legend.layout(), None)
+        size = QgsLegendRenderer(legend.model(), legend.legendSettings()).minimumSize(context)
+        if size.width() <= width + 0.5 and size.height() <= height + 0.5:
+            return []
+        return [
+            f"The legend needs {size.width():.0f} x {size.height():.0f} mm but has {width:g} x "
+            f"{height:.0f} mm, so it runs over its place or off the page. Use a larger page or "
+            "legend_width, or fewer or shorter layer names."
+        ]
 
     def _get_layout(self, layout_name):
         """Get a print layout by name or raise."""
