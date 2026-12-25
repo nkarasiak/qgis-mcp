@@ -93,3 +93,120 @@ def test_a_config_with_a_bom_is_read(configurator, tmp_path):
     path = tmp_path / "mcp.json"
     path.write_bytes(b'\xef\xbb\xbf{"mcpServers": {}}')
     assert configurator.read_json_config(path) == {"mcpServers": {}}
+
+
+NEW = {"command": "uvx", "args": ["--from", "new.zip", "qgis-mcp-server"]}
+
+
+def test_apply_keeps_the_users_env_and_other_settings(configurator):
+    """The token and restricted mode live in env: losing them on Apply unlocked or broke it."""
+    old = {
+        "command": "uvx",
+        "args": ["--from", "old.zip", "qgis-mcp-server"],
+        "env": {"QGIS_MCP_TOKEN": "s", "QGIS_MCP_MODE": "restricted"},
+        "disabled": False,
+    }
+    merged = configurator.merged_entry(old, NEW)
+    assert merged == {**NEW, "env": old["env"], "disabled": False}
+    assert "QGIS_MCP_PORT" not in old["env"], "the old entry is not modified"
+
+
+def test_a_url_entry_keeps_only_its_env(configurator):
+    old = {"type": "http", "url": "http://x", "headers": {}, "env": {"A": "1"}}
+    assert configurator.merged_entry(old, NEW) == {**NEW, "env": {"A": "1"}}
+
+
+@pytest.mark.parametrize("old", [None, "text", [1], {}])
+def test_an_unusable_old_entry_is_replaced(configurator, old):
+    assert configurator.merged_entry(old, NEW) == NEW
+
+
+@pytest.mark.parametrize(
+    ("env", "port", "expected"),
+    [
+        ({}, 9876, None),
+        ({}, 9877, "9877"),
+        ({"QGIS_MCP_PORT": "9877"}, 9876, "9876"),
+        ({"QGIS_MCP_HOST": "10.0.0.2"}, 9877, None),
+        ({"QGIS_MCP_INSTANCES": "a=9876,b=9877"}, 9877, None),
+    ],
+)
+def test_the_entry_follows_this_qgis_port(configurator, env, port, expected):
+    merged = configurator.merged_entry({"command": "uvx", "env": env}, NEW, port)
+    assert merged.get("env", {}).get("QGIS_MCP_PORT") == expected
+
+
+def test_opencode_keeps_its_environment_key(configurator):
+    old = {"type": "local", "command": ["uvx"], "environment": {"QGIS_MCP_TOKEN": "s"}}
+    new = {"type": "local", "command": ["uvx", "new"]}
+    merged = configurator.merged_entry(old, new, 9877, "environment")
+    assert merged["environment"] == {"QGIS_MCP_TOKEN": "s", "QGIS_MCP_PORT": "9877"}
+    assert "env" not in merged
+
+
+def test_a_config_with_comments_is_read_but_flagged(configurator, tmp_path):
+    path = tmp_path / "settings.json"
+    path.write_text('// Zed\n{"url": "https://x/, }", /* a */ "context_servers": {"a": 1,},}\n')
+    data, plain = configurator.load_config(path)
+    assert data == {"url": "https://x/, }", "context_servers": {"a": 1}}
+    assert plain is False
+
+
+@pytest.mark.parametrize("text", ["", " \n"])
+def test_an_empty_file_is_an_empty_config(configurator, tmp_path, text):
+    path = tmp_path / "mcp.json"
+    path.write_text(text)
+    assert configurator.load_config(path) == ({}, True)
+
+
+@pytest.mark.parametrize("text", ["[1]", '"a"', "{broken"])
+def test_an_unusable_config_is_refused(configurator, tmp_path, text):
+    path = tmp_path / "mcp.json"
+    path.write_text(text)
+    with pytest.raises(ValueError, match="JSON"):
+        configurator.load_config(path)
+
+
+def test_a_section_is_a_dict_or_refused(configurator):
+    assert configurator.config_section({}, "mcp") == {}
+    assert configurator.config_section({"mcp": None}, "mcp") == {}
+    with pytest.raises(ValueError, match="mcp"):
+        configurator.config_section({"mcp": []}, "mcp")
+
+
+def test_the_pinned_release_is_found_in_either_shape(configurator):
+    url = "https://github.com/nkarasiak/qgis-mcp/archive/refs/tags/v0.16.2.zip"
+    assert configurator.pinned_release({"command": "uvx", "args": ["--from", url]}) == "0.16.2"
+    assert configurator.pinned_release({"command": ["uvx", "--from", url]}) == "0.16.2"
+    assert configurator.pinned_release({"command": "uvx", "args": None}) is None
+    assert configurator.pinned_release(None) is None
+
+
+def test_a_refresh_check_survives_an_entry_without_args(configurator):
+    assert not configurator._qgis_entry_has_refresh({"command": "uvx", "args": None})
+
+
+@pytest.mark.parametrize(
+    ("entry", "problem"),
+    [
+        (None, "Not configured"),
+        ("uvx", "no command"),
+        (["uvx"], "no command"),
+        ({"args": []}, "no command"),
+        ({"command": "uvx", "env": True}, "not a JSON object"),
+        ({"command": "uvx", "env": None}, None),
+        ({"command": ["uvx"], "env": {"A": "b"}}, None),
+        ({"url": "http://localhost:8000/mcp"}, None),
+        ({"serverUrl": "http://localhost:8000/mcp"}, None),
+    ],
+)
+def test_an_entry_no_client_can_launch_is_not_called_configured(configurator, entry, problem):
+    found = configurator.entry_problem(entry)
+
+    assert (found is None) if problem is None else (problem in found)
+
+
+def test_apply_repairs_an_env_that_is_not_an_object(configurator):
+    merged = configurator.merged_entry({"command": "x", "env": True}, {"command": "uvx"})
+
+    assert merged == {"command": "uvx"}

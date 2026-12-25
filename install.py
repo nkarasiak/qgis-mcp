@@ -103,10 +103,8 @@ def _client_registry() -> dict[str, ClientInfo]:
         zed_cfg = home / ".config" / "zed" / "settings.json"
 
     # opencode (https://opencode.ai) - uses "mcp" key with type/command-array format
-    if sys.platform == "win32":
-        opencode_cfg = appdata / "opencode" / "config.json"
-    else:
-        opencode_cfg = home / ".config" / "opencode" / "config.json"
+    # ~/.config on Windows too: opencode never reads %APPDATA%.
+    opencode_cfg = home / ".config" / "opencode" / "config.json"
 
     # Hermes desktop app (Windows) - uses config.yaml with mcpServers block.
     # Requires a .bat launcher to avoid Hermes's venv polluting the MCP server.
@@ -135,7 +133,15 @@ def _client_registry() -> dict[str, ClientInfo]:
         "zed": {"path": zed_cfg, "key": "context_servers"},
         "claude-code": {"print_only": True, "cli": "claude"},
         "codex": {"print_only": True, "cli": "codex"},
-        "opencode": {"path": opencode_cfg, "key": "mcp", "entry_format": "opencode"},
+        "opencode": {
+            "path": opencode_cfg,
+            "key": "mcp",
+            "entry_format": "opencode",
+            # Where earlier versions of this script wrote it on Windows.
+            "legacy_paths": (
+                [appdata / "opencode" / "config.json"] if sys.platform == "win32" else []
+            ),
+        },
         # Windows only: the steps it prints name %APPDATA% paths that do not
         # exist elsewhere, so offering it on Linux/macOS only misleads.
         **(
@@ -628,7 +634,9 @@ def configure_client(client_name: str, remote: bool) -> None:
     # assignment below raise instead of being replaced.
     if not isinstance(config.get(key), dict):
         config[key] = {}
-    config[key]["qgis"] = entry
+    # Keep what the user added to the entry, "env" above all: it can hold the token.
+    old = config[key].get("qgis")
+    config[key]["qgis"] = {**old, **entry} if isinstance(old, dict) and "command" in old else entry
     _write_json(path, config)
     print(f"  Wrote: {path}")
 
@@ -665,9 +673,16 @@ def unconfigure_client(client_name: str) -> None:
             print(f"  Not configured in {label}: {result.stderr.strip()}")
         return
 
-    path = Path(info["path"])
-    key = info["key"]
+    # An entry left behind may hold QGIS_MCP_TOKEN.
+    for legacy in info.get("legacy_paths", ()):
+        if Path(legacy).exists():
+            _remove_entry(Path(legacy), info)
+    _remove_entry(Path(info["path"]), info)
 
+
+def _remove_entry(path: Path, info: ClientInfo) -> None:
+    """Delete the qgis entry from the config at *path*, if it has one."""
+    key = info["key"]
     config = _read_json(path)
     # Also the keys older versions of this script wrote the entry under.
     keys = [
