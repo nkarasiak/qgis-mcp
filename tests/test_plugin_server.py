@@ -6,7 +6,9 @@ a traceback instead of answering.
 """
 
 import json
+import select
 import socket
+import time
 
 import pytest
 from conftest import FakeQVariant
@@ -292,7 +294,14 @@ def server_module_time(server):
 
 
 def _tick(server, times=3):
+    """Poll the server, giving what a peer just sent a moment to arrive.
+
+    Loopback delivery is immediate on Linux but not on macOS, where a tick right after
+    `sendall` could read nothing and leave the test waiting for a reply.
+    """
     for _ in range(times):
+        select.select([server.socket, *server.clients], [], [], 0.05)
+        time.sleep(0.005)  # several peers may have sent: let the others arrive too
         server.process_server()
 
 
