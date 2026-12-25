@@ -194,6 +194,7 @@ def test_a_refresh_check_survives_an_entry_without_args(configurator):
         (["uvx"], "no command"),
         ({"args": []}, "no command"),
         ({"command": "uvx", "env": True}, "not a JSON object"),
+        ({"command": "uvx", "env": []}, "not a JSON object"),
         ({"command": "uvx", "env": None}, None),
         ({"command": ["uvx"], "env": {"A": "b"}}, None),
         ({"url": "http://localhost:8000/mcp"}, None),

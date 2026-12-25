@@ -423,11 +423,8 @@ class ConnectionHandlers:
             for part in ("host", "port", "database", "service")
         )
         # A query layer holds its SQL as the table; one naming the table counts.
-        return (
-            same_database
-            and table in mine.table()
-            and (not schema or not mine.schema() or mine.schema() == schema)
-        )
+        same_schema = not schema or not mine.schema() or mine.schema() == schema
+        return same_database and same_schema and table in mine.table()
 
     @command
     def execute_connection_sql(self, provider, connection, sql, limit=100, **kwargs):

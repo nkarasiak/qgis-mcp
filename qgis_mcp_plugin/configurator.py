@@ -173,7 +173,7 @@ def entry_problem(entry, env_key="env"):
     # A server started some other way is reached by "url" ("serverUrl", ...).
     if not isinstance(entry, dict) or not any(k == "command" or "url" in k.lower() for k in entry):
         return "The qgis entry has no command to run"
-    if not isinstance(entry.get(env_key) or {}, dict):
+    if not isinstance(entry.get(env_key), (dict, type(None))):
         return f'The qgis entry\'s "{env_key}" is not a JSON object'
     return None
 
