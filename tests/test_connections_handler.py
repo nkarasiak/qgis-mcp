@@ -304,3 +304,23 @@ def test_get_layer_info_redacts_the_layer_source(plugin_handlers, monkeypatch):
 
     assert "hunter2" not in info["source"]
     assert "password=***" in info["source"] and "table=" in info["source"]
+
+
+@pytest.mark.parametrize(
+    ("source", "reads"),
+    [
+        ("roads", True),
+        ("roads_staging", False),
+        ('(select * from "public"."roads" where id > 2)', True),
+        ("(select * from roads_staging)", False),
+    ],
+)
+def test_only_the_table_itself_counts_as_read(handlers, server_class, monkeypatch, source, reads):
+    uri = MagicMock()
+    uri.table.return_value = source
+    uri.schema.return_value = "public"
+    monkeypatch.setattr(handlers, "QgsDataSourceUri", lambda _: uri)
+    layer, conn = MagicMock(), MagicMock()
+    layer.providerType.return_value = conn.providerKey.return_value = "postgres"
+
+    assert server_class._reads_table(layer, conn, "public", "roads") is reads

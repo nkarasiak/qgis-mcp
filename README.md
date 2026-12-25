@@ -425,11 +425,11 @@ Known client names: `claude-desktop`, `cursor`, `vscode`, `windsurf`, `zed`, `cl
 
 ```bash
 # Unit tests (no QGIS needed - mocked socket)
-uv run --no-sync pytest tests/ --ignore=tests/test_qgis_live.py --ignore=tests/test_stress.py --ignore=tests/test_tdd.py -v
+uv run --no-sync pytest tests/ --ignore=tests/test_qgis_live.py --ignore=tests/test_live_silent_failures.py --ignore=tests/test_stress.py --ignore=tests/test_tdd.py -v
 
 # Integration tests (requires QGIS plugin running). They replace the open project
 # without asking to save it, so use a separate QGIS window with nothing in it.
-uv run --no-sync pytest tests/test_qgis_live.py tests/test_stress.py tests/test_tdd.py -v
+uv run --no-sync pytest tests/test_qgis_live.py tests/test_live_silent_failures.py tests/test_stress.py tests/test_tdd.py -v
 ```
 
 ## Contributors

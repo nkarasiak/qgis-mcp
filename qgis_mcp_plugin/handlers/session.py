@@ -279,8 +279,11 @@ class SessionHandlers:
                 f"The oldest commands were dropped: only {self.MAX_JOURNAL} are kept."
             )
         if path:
-            with open(path, "w", encoding="utf-8") as fh:
-                fh.write(script)
+            try:
+                with open(path, "w", encoding="utf-8") as fh:
+                    fh.write(script)
+            except OSError as e:
+                raise CommandError(f"Cannot write {path}: {e.strerror}") from e
             response["path"] = path
         else:
             response["script"] = script

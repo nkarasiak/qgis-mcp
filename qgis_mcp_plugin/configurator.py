@@ -173,7 +173,8 @@ def entry_problem(entry, env_key="env"):
     # A server started some other way is reached by "url" ("serverUrl", ...).
     if not isinstance(entry, dict) or not any(k == "command" or "url" in k.lower() for k in entry):
         return "The qgis entry has no command to run"
-    if not isinstance(entry.get(env_key) or {}, dict):
+    # A url entry's env goes unused, and Apply Config would drop the url.
+    if "command" in entry and not isinstance(entry.get(env_key), (dict, type(None))):
         return f'The qgis entry\'s "{env_key}" is not a JSON object'
     return None
 
@@ -861,8 +862,10 @@ class MCPConfiguratorDialog(QDialog):
             )
         elif color == "orange":
             text += ": click Apply Config"
+        # A server reached by url gets its token where it is started.
+        by_url = not problem and "command" not in entry
         env = {} if problem else entry.get(env_key) or {}
-        if os.environ.get("QGIS_MCP_TOKEN") and "QGIS_MCP_TOKEN" not in env:
+        if os.environ.get("QGIS_MCP_TOKEN") and not by_url and "QGIS_MCP_TOKEN" not in env:
             text += ". QGIS requires a token: set QGIS_MCP_TOKEN in this entry's env as well"
             color = "orange"
         return text, color, plain

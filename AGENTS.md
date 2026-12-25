@@ -28,11 +28,11 @@ uv run --no-sync src/qgis_mcp/server.py
 python install.py
 
 # Run unit tests (no QGIS needed - mocked socket; live files skip when nothing listens on 9876)
-uv run --no-sync pytest tests/ --ignore=tests/test_qgis_live.py --ignore=tests/test_stress.py --ignore=tests/test_tdd.py -v
+uv run --no-sync pytest tests/ --ignore=tests/test_qgis_live.py --ignore=tests/test_live_silent_failures.py --ignore=tests/test_stress.py --ignore=tests/test_tdd.py -v
 
 # Run integration tests (requires QGIS plugin server running on localhost:9876;
 # QGIS_MCP_PORT=9877 targets another QGIS window instead)
-uv run --no-sync pytest tests/test_qgis_live.py -v
+uv run --no-sync pytest tests/test_qgis_live.py tests/test_live_silent_failures.py -v
 
 # Run all tests
 uv run --no-sync pytest tests/ -v

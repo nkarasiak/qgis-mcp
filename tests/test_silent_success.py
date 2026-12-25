@@ -192,8 +192,19 @@ def test_render_without_path_or_warnings_is_just_the_image():
 
 def _layer_with_errors(layer_error, provider_error):
     layer = MagicMock()
-    layer.error.return_value.summary.return_value = layer_error
-    layer.dataProvider.return_value.error.return_value.summary.return_value = provider_error
+    errors = (
+        (layer.error.return_value, layer_error),
+        (
+            layer.dataProvider.return_value.error.return_value,
+            provider_error,
+        ),
+    )
+    for error, text in errors:
+        error.isEmpty.return_value = not text
+        # summary() of an empty QgsError crashes QGIS 3.
+        error.summary.side_effect = (
+            [text] if text else AssertionError("summary() of an empty error")
+        )
     return layer
 
 
@@ -442,6 +453,7 @@ def test_scalebar_takes_the_requested_size(server, project, plugin_handlers, mon
     monkeypatch.setattr(plugin_handlers.layout, "QgsLayoutSize", size)
     monkeypatch.setattr(plugin_handlers.layout, "QgsLayoutItemMap", type("Map", (), {}))
     bar_cls = MagicMock()
+    bar_cls.return_value.style.return_value = "Single Box"
     monkeypatch.setattr(sys.modules["qgis.core"], "QgsLayoutItemScaleBar", bar_cls)
 
     server.add_layout_scalebar("L", width=80, height=20)

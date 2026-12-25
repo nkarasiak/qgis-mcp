@@ -6,6 +6,8 @@ from the libpq service file (pg_service.conf), or both, never from a password.
 """
 
 import contextlib
+import os
+import re
 from typing import ClassVar
 
 from qgis.core import (
@@ -309,7 +311,10 @@ class ConnectionHandlers:
                     options.primaryKeyColumns = [primary_key]
                 layer = conn.createSqlVectorLayer(options)
             elif table:
-                uri = conn.tableUri(schema or "", table)
+                try:
+                    uri = conn.tableUri(schema or "", table)
+                except QgsProviderConnectionException as e:
+                    raise CommandError(f"No table {table!r} in {connection!r}: {e}") from e
                 if conn.providerKey() != "ogr":
                     # tableUri() names no geometry column, which the postgres provider
                     # reads as a geometryless table (#53). OGR uris are file paths.
@@ -328,8 +333,8 @@ class ConnectionHandlers:
 
         if layer is None or not layer.isValid():
             target = f"query {sql!r}" if sql else f"table {table!r}"
-            error = layer.dataProvider().error().summary() if layer else ""
-            raise CommandError(f"Failed to load {target} from {connection!r}: {error}")
+            error = self._load_error(layer) if layer else ""
+            raise CommandError(f"Failed to load {target} from {connection!r}{error}")
 
         QgsProject.instance().addMapLayer(layer)
         return {
@@ -356,6 +361,12 @@ class ConnectionHandlers:
             raise CommandError(
                 f"Table {table!r} already exists in {connection!r}; "
                 "pass overwrite=true to replace it"
+            )
+
+        if exists and self._reads_table(layer, conn, schema, table):
+            raise CommandError(
+                f"'{layer.name()}' is read from table {table!r} itself, and replacing the "
+                "table would empty it first; write to another table"
             )
 
         if provider_key == "ogr":
@@ -387,6 +398,57 @@ class ConnectionHandlers:
             "table": table,
             "features": layer.featureCount(),
         }
+
+    @classmethod
+    def _reads_table(cls, layer, conn, schema, table):
+        """Whether *layer* takes its features from *table* of *conn*."""
+        if layer.providerType() != conn.providerKey():
+            return False
+        if layer.providerType() == "ogr":
+            path, _, options = layer.source().partition("|")
+            container = conn.uri().split("|", 1)[0]
+            if not (os.path.exists(path) and os.path.exists(container)):
+                return False
+            if not os.path.samefile(path, container):
+                return False
+            # The filter comes last. A query layer holds its whole SQL there.
+            chosen, _, subset = f"|{options}".partition("|subset=")
+            if re.match(r"\s*(select|with)\b", subset, re.I):
+                return cls._sql_names(subset, table)
+            named = re.search(r"\|layername=([^|]*)", chosen)
+            if named:
+                name = named.group(1)
+            else:
+                # Without a name OGR reads the layer of that number, or the first.
+                number = re.search(r"\|layerid=(\d+)", chosen)
+                number = int(number.group(1)) if number else 0
+                found = QgsProviderRegistry.instance().querySublayers(path)
+                name = next(
+                    (
+                        s.name()
+                        for s in found
+                        if (s.providerKey(), s.layerNumber()) == ("ogr", number)
+                    ),
+                    table,  # unknown: refuse rather than empty it
+                )
+            return name.lower() == table.lower()
+        mine, theirs = QgsDataSourceUri(layer.source()), QgsDataSourceUri(conn.uri())
+        same_database = all(
+            getattr(mine, part)() == getattr(theirs, part)()
+            for part in ("host", "port", "database", "service")
+        )
+        same_schema = not schema or not mine.schema() or mine.schema() == schema
+        if not (same_database and same_schema):
+            return False
+        # A query layer holds its SQL, in brackets, as the table.
+        if mine.table().lstrip().startswith("("):
+            return cls._sql_names(mine.table(), table)
+        return mine.table() == table
+
+    @staticmethod
+    def _sql_names(sql, table):
+        """Whether *sql* mentions *table* as a whole name, not as part of another."""
+        return bool(re.search(rf"(?<!\w){re.escape(table)}(?!\w)", sql, re.I))
 
     @command
     def execute_connection_sql(self, provider, connection, sql, limit=100, **kwargs):

@@ -5,6 +5,7 @@ import re
 from typing import ClassVar
 
 from qgis.core import (
+    QgsApplication,
     QgsLayoutExporter,
     QgsLayoutItemMap,
     QgsLayoutPoint,
@@ -12,7 +13,6 @@ from qgis.core import (
     QgsPrintLayout,
     QgsProject,
 )
-from qgis.PyQt.QtGui import QColor
 
 from ..compat import LAYOUT_SUCCESS, RENDER_UNIT_POINTS
 from ..errors import CommandError
@@ -47,8 +47,17 @@ class LayoutHandlers:
     )
 
     @command
-    def export_layout(self, layout_name, path, format="pdf", dpi=300, **kwargs):
+    def export_layout(self, layout_name, path, format=None, dpi=300, **kwargs):
         layout = self._get_layout(layout_name)
+        ending = os.path.splitext(path)[1].lstrip(".").lower()
+        kinds = self._LAYOUT_EXPORTS
+        if format is None:
+            format = ending if ending in kinds else "pdf"
+        elif ending in kinds and kinds[ending] != kinds.get(format.lower(), kinds[ending]):
+            # A PDF called map.png opens in nothing.
+            raise CommandError(f"format '{format}' does not match the file name {path}")
+        if dpi <= 0:
+            raise CommandError(f"dpi must be above 0, got {dpi}")
         exporter = QgsLayoutExporter(layout)
         settings_name, method = self._pick(self._LAYOUT_EXPORTS, format.lower(), "format")
         settings = getattr(QgsLayoutExporter, settings_name)()
@@ -56,9 +65,9 @@ class LayoutHandlers:
         result = getattr(exporter, method)(path, settings)
 
         if result != LAYOUT_SUCCESS:
-            reason = exporter.errorMessage()
-            detail = f": {reason}" if reason else ""
-            raise CommandError(f"Export failed with code: {result}{detail}")
+            # errorMessage() came after QGIS 3.34.
+            reason = getattr(exporter, "errorMessage", str)() or f"nothing was written to {path}"
+            raise CommandError(f"Export failed with code: {result}: {reason}")
 
         return {"ok": True, "path": path}
 
@@ -163,12 +172,12 @@ class LayoutHandlers:
         text_format = getattr(label, "textFormat", None)
         if text_format is not None and hasattr(label, "setTextFormat"):
             fmt = text_format()
-            fmt.setColor(QColor(color))
+            fmt.setColor(color)
             fmt.setSize(float(font_size))
             fmt.setSizeUnit(RENDER_UNIT_POINTS)
             label.setTextFormat(fmt)
             return
-        label.setFontColor(QColor(color))
+        label.setFontColor(color)
         font = label.font()
         font.setPointSize(int(font_size))
         label.setFont(font)
@@ -192,7 +201,7 @@ class LayoutHandlers:
         layout = self._get_layout(layout_name)
         label = QgsLayoutItemLabel(layout)
         label.setText(text)
-        self._style_label(label, color, font_size)
+        self._style_label(label, self._parse_color(color), font_size)
         layout.addLayoutItem(label)
         label.attemptMove(QgsLayoutPoint(x, y))
         label.attemptResize(QgsLayoutSize(width, height))
@@ -242,6 +251,9 @@ class LayoutHandlers:
         layout = self._get_layout(layout_name)
         bar = QgsLayoutItemScaleBar(layout)
         bar.setStyle(style)
+        if bar.style() != style:  # an unknown name is ignored
+            known = sorted(QgsApplication.scaleBarRendererRegistry().renderers())
+            raise CommandError(f"Unknown scale bar style: {style!r}. Use one of {known}")
         map_item = self._find_layout_map(layout, map_item_id)
         if map_item:
             bar.setLinkedMap(map_item)
@@ -259,6 +271,8 @@ class LayoutHandlers:
         layout = self._get_layout(layout_name)
         pic = QgsLayoutItemPicture(layout)
         pic.setPicturePath(path)
+        if pic.isMissingImage():
+            raise CommandError(f"No readable picture at {path} (give its full path)")
         layout.addLayoutItem(pic)
         pic.attemptMove(QgsLayoutPoint(x, y))
         pic.attemptResize(QgsLayoutSize(width, height))
@@ -309,6 +323,9 @@ class LayoutHandlers:
         # (enabled, new coverage layer, filtering on) behind the error.
         if filter_expression:
             self._check_filter_expression(layer, filter_expression)
+        for expression in (page_name_expression, sort_expression):
+            if expression:
+                self._check_filter_expression(layer, expression)
         atlas = layout.atlas()
         atlas.setEnabled(bool(enabled))
         atlas.setCoverageLayer(layer)
