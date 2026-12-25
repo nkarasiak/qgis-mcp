@@ -266,17 +266,26 @@ class _Crs:
 
 class _CalcNode:
     """QgsRasterCalcNode as measured on 3.34 and 4.4: None for a syntax error, else the
-    refs the expression names, unquoted, in its order."""
+    refs the expression names, in its order. toString() quotes them and keeps
+    backslashes; cleanRasterReferences() drops both."""
+
+    tRasterRef = 3
 
     def __init__(self, expression):
         self._expression = expression
+
+    def toString(self):
+        return self._expression
 
     @staticmethod
     def parseRasterCalcString(expression, _error):
         return None if expression.rstrip().endswith("+") else _CalcNode(expression)
 
+    def findNodes(self, _type):
+        return [_CalcNode(ref) for ref in re.findall(r'"[^"]+@\d+"', self._expression)]
+
     def cleanRasterReferences(self):
-        return re.findall(r'"([^"]+@\d+)"', self._expression)
+        return [n.toString()[1:-1].replace("\\", "") for n in self.findNodes(self.tRasterRef)]
 
 
 class _Raster:
@@ -450,6 +459,20 @@ def test_raster_calculator_does_not_mistake_a_name_for_part_of_another(calculato
     )
 
     assert server.raster_calculator('"a-dem@1"', "/tmp/o.tif")["reference_layer_id"] == "a_id"
+
+
+@pytest.mark.parametrize("others", [[], ["ab"]])
+def test_raster_calculator_keeps_a_backslash_in_a_layer_name(calculator, plugin_handlers, others):
+    """The calculator does, so dropping it refused the layer or took the grid of "ab"."""
+    server, _, load = calculator
+    load(
+        *(_Raster(plugin_handlers, name, name) for name in others),
+        _Raster(plugin_handlers, "slash_id", "a\\b"),
+    )
+
+    response = server.raster_calculator('"a\\b@1"', "/tmp/o.tif")
+
+    assert response["reference_layer_id"] == "slash_id"
 
 
 @pytest.mark.parametrize(

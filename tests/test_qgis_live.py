@@ -1485,7 +1485,12 @@ def test_raster_calculator_takes_its_grid_from_the_expression(client, sample_ras
     assert resp["status"] == "success", resp
     ids = []
     try:
-        for path, name in ((small, "a-calc"), (sample_raster, "z-calc"), (small, "calc")):
+        for path, name in (
+            (small, "a-calc"),
+            (sample_raster, "z-calc"),
+            (small, "zy"),
+            (small, "z\\y"),
+        ):
             resp = client.send_command("add_raster_layer", {"path": path, "name": name})
             assert resp["status"] == "success", resp
             ids.append(resp["result"]["id"])
@@ -1501,6 +1506,11 @@ def test_raster_calculator_takes_its_grid_from_the_expression(client, sample_ras
             assert resp["status"] == "success", (expression, resp)
             assert resp["result"]["reference_layer"] == "z-calc", (expression, resp)
             assert "warnings" not in resp["result"], (expression, resp)
+
+        # QGIS's cleanRasterReferences() would read this one as "zy".
+        resp = calc('"z\\y@1" * 2')
+        assert resp["status"] == "success", resp
+        assert resp["result"]["reference_layer"] == "z\\y", resp
 
         resp = calc('"z-calc@1" + "a-calc@1"')
         assert resp["result"]["reference_layer"] == "z-calc", resp

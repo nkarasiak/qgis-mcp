@@ -6,7 +6,7 @@ a traceback instead of answering.
 """
 
 import json
-import select
+import selectors
 import socket
 import time
 
@@ -300,7 +300,10 @@ def _tick(server, times=3):
     `sendall` could read nothing and leave the test waiting for a reply.
     """
     for _ in range(times):
-        select.select([server.socket, *server.clients], [], [], 0.05)
+        with selectors.DefaultSelector() as selector:
+            for sock in (server.socket, *server.clients):
+                selector.register(sock, selectors.EVENT_READ)
+            selector.select(0.05)
         time.sleep(0.005)  # several peers may have sent: let the others arrive too
         server.process_server()
 
