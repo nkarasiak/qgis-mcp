@@ -378,7 +378,8 @@ With `QGIS_MCP_TRANSPORT=streamable-http`, anyone who can reach the HTTP endpoin
 
 To let an agent look but not change anything, set `QGIS_MCP_MODE=restricted` **both** where QGIS is launched (the plugin enforces it) and in the MCP server's `env` block (it hides the refused tools). It needs `QGIS_MCP_TOKEN` in both places as well.
 
-- `QGIS_MCP_ALLOW` adds commands to the read-only set and `QGIS_MCP_DENY` removes them, as comma-separated names (e.g. `QGIS_MCP_ALLOW=add_vector_layer,zoom_to_layer`).
+- `QGIS_MCP_ALLOW` adds commands to the read-only set and `QGIS_MCP_DENY` removes them, as comma-separated names (e.g. `QGIS_MCP_ALLOW=add_vector_layer,zoom_to_layer`). Set the same lists in both places too: a command allowed in only one of them stays refused.
+- They take command names, which are the tool names except for two: `render_map` is `render_map_base64` and `batch_commands` is `batch`.
 - `QGIS_MCP_ALLOW=*` allows every command, so `QGIS_MCP_DENY` alone says what is refused. It works by command name: other commands with a similar effect stay allowed, `execute_code` above all, which can do anything.
 - Not supported with `QGIS_MCP_TOOL_MODE=compound`.
 
@@ -426,7 +427,8 @@ Known client names: `claude-desktop`, `cursor`, `vscode`, `windsurf`, `zed`, `cl
 # Unit tests (no QGIS needed - mocked socket)
 uv run --no-sync pytest tests/ --ignore=tests/test_qgis_live.py --ignore=tests/test_stress.py --ignore=tests/test_tdd.py -v
 
-# Integration tests (requires QGIS plugin running)
+# Integration tests (requires QGIS plugin running). They replace the open project
+# without asking to save it, so use a separate QGIS window with nothing in it.
 uv run --no-sync pytest tests/test_qgis_live.py tests/test_stress.py tests/test_tdd.py -v
 ```
 
