@@ -7,7 +7,9 @@ anything.
 """
 
 import os
+import re
 import sys
+from dataclasses import dataclass
 
 import pytest
 
@@ -254,9 +256,33 @@ def test_cancelled_run_that_raises_reports_the_timeout(processing, plugin_handle
 # --- raster_calculator -------------------------------------------------------
 
 
+@dataclass(frozen=True)
+class _Crs:
+    code: str
+
+    def authid(self):
+        return self.code
+
+
+class _CalcNode:
+    """QgsRasterCalcNode as measured on 3.34 and 4.4: None for a syntax error, else the
+    refs the expression names, unquoted, in its order."""
+
+    def __init__(self, expression):
+        self._expression = expression
+
+    @staticmethod
+    def parseRasterCalcString(expression, _error):
+        return None if expression.rstrip().endswith("+") else _CalcNode(expression)
+
+    def cleanRasterReferences(self):
+        return re.findall(r'"([^"]+@\d+)"', self._expression)
+
+
 class _Raster:
-    def __init__(self, handlers, lid, name, provider="gdal", crs="EPSG:32631"):
+    def __init__(self, handlers, lid, name, provider="gdal", crs="EPSG:32631", grid=None):
         self._type = handlers.processing.LAYER_RASTER
+        self._grid = grid or lid
         self._id, self._name, self._provider, self._crs = lid, name, provider, crs
 
     def type(self):
@@ -275,16 +301,10 @@ class _Raster:
         return 1
 
     def crs(self):
-        crs = self._crs
-
-        class _Crs:
-            def authid(self):
-                return crs
-
-        return _Crs()
+        return _Crs(self._crs)
 
     def extent(self):
-        return f"extent-of-{self._id}"
+        return f"extent-of-{self._grid}"
 
     def width(self):
         return 4
@@ -309,6 +329,7 @@ def calculator(plugin_handlers, monkeypatch):
             return ""
 
     monkeypatch.setattr(sys.modules["qgis.analysis"], "QgsRasterCalculator", Calc)
+    monkeypatch.setattr(sys.modules["qgis.analysis"], "QgsRasterCalcNode", _CalcNode)
 
     class Server(plugin_handlers.processing.ProcessingHandlers):
         LOG_TAG = "test"
@@ -382,6 +403,76 @@ def test_raster_calculator_default_reference_skips_web_rasters(calculator, plugi
 
     assert calls["args"][3] == "extent-of-dem_id"
     assert response["reference_layer_id"] == "dem_id"
+
+
+def test_raster_calculator_default_reference_is_a_raster_the_expression_names(
+    calculator, plugin_handlers
+):
+    """#86: the project's first raster lent its grid to an expression not using it."""
+    server, calls, load = calculator
+    load(_Raster(plugin_handlers, "a_id", "a-dem"), _Raster(plugin_handlers, "s_id", "s2"))
+
+    response = server.raster_calculator('"s2@1" * 2', "/tmp/o.tif")
+
+    assert calls["args"][3] == "extent-of-s_id"
+    assert response["reference_layer_id"] == "s_id"
+    assert "warnings" not in response
+
+
+def test_raster_calculator_warns_when_the_rasters_it_names_differ_in_grid(
+    calculator, plugin_handlers
+):
+    server, _, load = calculator
+    load(
+        _Raster(plugin_handlers, "a_id", "a"),
+        _Raster(plugin_handlers, "b_id", "b"),
+        _Raster(plugin_handlers, "c_id", "c", grid="b_id"),
+    )
+
+    mixed = server.raster_calculator('"b@1" + "a@1"', "/tmp/o.tif")
+    same = server.raster_calculator('"b@1" + "c@1"', "/tmp/o.tif")
+    chosen = server.raster_calculator('"b@1" + "a@1"', "/tmp/o.tif", reference_layer="a")
+
+    assert mixed["reference_layer_id"] == "b_id", "the first one the expression names"
+    assert "a had another grid" in mixed["warnings"][0]
+    assert mixed["warning_count"] == 1
+    assert "warnings" not in same
+    assert "warnings" not in chosen, "the caller picked the grid"
+
+
+def test_raster_calculator_does_not_mistake_a_name_for_part_of_another(calculator, plugin_handlers):
+    """'dem' used to be found inside '"a-dem@1"', refusing it over two unrelated layers."""
+    server, _, load = calculator
+    load(
+        _Raster(plugin_handlers, "d1", "dem"),
+        _Raster(plugin_handlers, "d2", "dem"),
+        _Raster(plugin_handlers, "a_id", "a-dem"),
+    )
+
+    assert server.raster_calculator('"a-dem@1"', "/tmp/o.tif")["reference_layer_id"] == "a_id"
+
+
+@pytest.mark.parametrize(
+    ("expression", "message"),
+    [
+        ("1 + 1", "pass reference_layer"),
+        ('"osm@1"', "pass reference_layer"),
+        ('"typo@1" * 2', "No loaded raster band matches typo@1"),
+        ('"a@1" +', "Invalid raster calculator expression"),
+    ],
+)
+def test_raster_calculator_refuses_what_gives_no_grid(
+    calculator, plugin_handlers, expression, message
+):
+    server, calls, load = calculator
+    load(
+        _Raster(plugin_handlers, "a_id", "a"),
+        _Raster(plugin_handlers, "osm_id", "osm", provider="wms"),
+    )
+
+    with pytest.raises(plugin_handlers.processing.CommandError, match=message):
+        server.raster_calculator(expression, "/tmp/o.tif")
+    assert "args" not in calls
 
 
 def test_raster_calculator_failure_carries_last_error(calculator, plugin_handlers, monkeypatch):

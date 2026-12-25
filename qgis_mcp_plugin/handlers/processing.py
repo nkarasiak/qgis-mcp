@@ -3,7 +3,6 @@
 import contextlib
 import math
 import os
-import re
 import time
 from typing import ClassVar
 
@@ -1296,6 +1295,7 @@ class ProcessingHandlers:
         project = QgsProject.instance()
         entries = []
         rasters = []
+        layers_by_ref = {}
         for layer in project.mapLayers().values():
             if layer.type() != LAYER_RASTER:
                 continue
@@ -1306,20 +1306,12 @@ class ProcessingHandlers:
                 e.raster = layer
                 e.bandNumber = band
                 entries.append(e)
+                layers_by_ref.setdefault(e.ref, []).append(layer)
         if not rasters:
             raise CommandError("No raster layers loaded to compute from")
 
-        # Same-named rasters register the same 'name@band' ref and the calculator
-        # binds one of them silently, so a referenced name must be unique.
-        names = [layer.name() for layer in rasters]
-        for name in sorted({n for n in names if names.count(n) > 1}):
-            if re.search(rf"(?<![\w]){re.escape(name)}@\d", expression):
-                ids = [layer.id() for layer in rasters if layer.name() == name]
-                raise CommandError(
-                    f"Ambiguous raster name '{name}': {len(ids)} loaded layers share it "
-                    f"({', '.join(ids)}). Rename one so the expression names a single layer."
-                )
-
+        used = self._rasters_used(expression, layers_by_ref)
+        warnings = []
         if reference_layer:
             matches = [lyr for lyr in rasters if reference_layer in (lyr.id(), lyr.name())]
             if not matches:
@@ -1331,11 +1323,23 @@ class ProcessingHandlers:
                 )
             ref = matches[0]
         else:
-            # A web basemap is a raster too, but has no grid worth inheriting.
-            files = [lyr for lyr in rasters if lyr.providerType() == "gdal"]
+            # Only a raster the expression names can lend its grid: any other one
+            # crops and resamples the result to something unrelated (#86). A web
+            # basemap is a raster too, but has no grid worth inheriting.
+            files = [lyr for lyr in used if lyr.providerType() == "gdal"]
             if not files:
-                raise CommandError("No file-based raster loaded; pass reference_layer")
+                raise CommandError(
+                    "The expression names no file-based raster to take the output grid from; "
+                    "pass reference_layer"
+                )
             ref = files[0]
+            others = [lyr.name() for lyr in files[1:] if not self._same_grid(lyr, ref)]
+            if others:
+                warnings.append(
+                    f"Output uses the grid of '{ref.name()}', the first raster the expression "
+                    f"names; {', '.join(others)} had another grid and was resampled or cropped "
+                    "to it. Pass reference_layer to choose."
+                )
 
         # The output CRS must be passed explicitly: the overload without it takes
         # the CRS of the first entry, which is project order, not the reference,
@@ -1362,7 +1366,50 @@ class ProcessingHandlers:
             "reference_layer": ref.name(),
             "reference_layer_id": ref.id(),
             "crs": ref.crs().authid(),
+            **({"warnings": warnings, "warning_count": len(warnings)} if warnings else {}),
         }
+
+    @staticmethod
+    def _rasters_used(expression, layers_by_ref):
+        """The loaded rasters a raster calculator expression names, in its order."""
+        from qgis.analysis import QgsRasterCalcNode
+
+        # QGIS's own parser says which rasters the expression uses, in the order it
+        # names them. Matching layer names as text finds "dem" inside "a-dem@1".
+        node = QgsRasterCalcNode.parseRasterCalcString(expression, "")
+        if node is None:
+            raise CommandError(f"Invalid raster calculator expression: {expression}")
+        refs = list(dict.fromkeys(node.cleanRasterReferences()))
+        unknown = [r for r in refs if r not in layers_by_ref]
+        if unknown:
+            raise CommandError(
+                f"No loaded raster band matches {', '.join(unknown)}. "
+                "Reference bands as 'LayerName@band'."
+            )
+        used = []
+        for r in refs:
+            layers = layers_by_ref[r]
+            # Same-named rasters register the same ref and the calculator binds one
+            # of them silently, so a ref the expression uses must be unique.
+            if len(layers) > 1:
+                raise CommandError(
+                    f"Ambiguous raster name '{layers[0].name()}': {len(layers)} loaded layers "
+                    f"share it ({', '.join(lyr.id() for lyr in layers)}). Rename one so the "
+                    "expression names a single layer."
+                )
+            if layers[0] not in used:
+                used.append(layers[0])
+        return used
+
+    @staticmethod
+    def _same_grid(a, b):
+        """Whether two rasters share extent, pixel count and CRS."""
+        return (a.extent(), a.width(), a.height(), a.crs()) == (
+            b.extent(),
+            b.width(),
+            b.height(),
+            b.crs(),
+        )
 
     @command
     def zonal_statistics(
