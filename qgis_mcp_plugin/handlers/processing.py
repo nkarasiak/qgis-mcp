@@ -3,7 +3,6 @@
 import contextlib
 import math
 import os
-import re
 import time
 from typing import ClassVar
 
@@ -164,6 +163,11 @@ def _match_model_parameters(definitions, parameters):
             raise CommandError(f"'{key}' {reason}. Parameters: {names}")
         matched[hits[0]] = value
     return matched
+
+
+def _raster_grid(layer):
+    """What two rasters must share for their cells to line up one to one."""
+    return layer.crs(), layer.extent(), layer.width(), layer.height()
 
 
 def _output_value(value):
@@ -1291,11 +1295,16 @@ class ProcessingHandlers:
     @command
     def raster_calculator(self, expression, output_path, reference_layer=None, **kwargs):
         """Band math via QgsRasterCalculator. Reference loaded rasters as 'name@band'."""
-        from qgis.analysis import QgsRasterCalculator, QgsRasterCalculatorEntry
+        from qgis.analysis import (
+            QgsRasterCalcNode,
+            QgsRasterCalculator,
+            QgsRasterCalculatorEntry,
+        )
 
         project = QgsProject.instance()
         entries = []
         rasters = []
+        by_ref = {}
         for layer in project.mapLayers().values():
             if layer.type() != LAYER_RASTER:
                 continue
@@ -1306,20 +1315,32 @@ class ProcessingHandlers:
                 e.raster = layer
                 e.bandNumber = band
                 entries.append(e)
+                by_ref.setdefault(e.ref, []).append(layer)
         if not rasters:
             raise CommandError("No raster layers loaded to compute from")
 
+        # QGIS's own parser says which rasters are used: an unquoted name may
+        # hold '-', '/' or ':', so matching text finds "dem" in "my-dem@1".
+        node = QgsRasterCalcNode.parseRasterCalcString(expression, "")
+        if node is None:
+            raise CommandError(
+                f'Invalid raster expression: {expression}. Quote each band as "LayerName@band".'
+            )
+
         # Same-named rasters register the same 'name@band' ref and the calculator
         # binds one of them silently, so a referenced name must be unique.
-        names = [layer.name() for layer in rasters]
-        for name in sorted({n for n in names if names.count(n) > 1}):
-            if re.search(rf"(?<![\w]){re.escape(name)}@\d", expression):
-                ids = [layer.id() for layer in rasters if layer.name() == name]
+        used = {}
+        for ref in node.cleanRasterReferences():
+            layers = by_ref.get(ref, [])
+            if len(layers) > 1:
+                ids = [layer.id() for layer in layers]
                 raise CommandError(
-                    f"Ambiguous raster name '{name}': {len(ids)} loaded layers share it "
+                    f"Ambiguous raster name '{layers[0].name()}': {len(ids)} loaded layers share it "
                     f"({', '.join(ids)}). Rename one so the expression names a single layer."
                 )
+            used.update({layer.id(): layer for layer in layers})
 
+        warnings = []
         if reference_layer:
             matches = [lyr for lyr in rasters if reference_layer in (lyr.id(), lyr.name())]
             if not matches:
@@ -1331,11 +1352,22 @@ class ProcessingHandlers:
                 )
             ref = matches[0]
         else:
+            # Only a raster the expression uses: an NDVI took the grid of a DEM
+            # that was merely loaded, and came back cropped at the DEM's cell size.
             # A web basemap is a raster too, but has no grid worth inheriting.
-            files = [lyr for lyr in rasters if lyr.providerType() == "gdal"]
+            files = [lyr for lyr in used.values() if lyr.providerType() == "gdal"]
             if not files:
-                raise CommandError("No file-based raster loaded; pass reference_layer")
+                raise CommandError(
+                    "The expression uses no loaded file-based raster to take the grid from; "
+                    "check the layer names or pass reference_layer"
+                )
             ref = files[0]
+            warnings = [
+                f"'{lyr.name()}' is not on the grid of '{ref.name()}', which the output follows: "
+                "it was resampled to that cell size and extent. Pass reference_layer to choose the grid."
+                for lyr in files[1:]
+                if _raster_grid(lyr) != _raster_grid(ref)
+            ]
 
         # The output CRS must be passed explicitly: the overload without it takes
         # the CRS of the first entry, which is project order, not the reference,
@@ -1362,6 +1394,7 @@ class ProcessingHandlers:
             "reference_layer": ref.name(),
             "reference_layer_id": ref.id(),
             "crs": ref.crs().authid(),
+            **({"warnings": warnings, "warning_count": len(warnings)} if warnings else {}),
         }
 
     @command

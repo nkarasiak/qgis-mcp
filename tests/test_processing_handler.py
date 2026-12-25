@@ -7,6 +7,7 @@ anything.
 """
 
 import os
+import re
 import sys
 
 import pytest
@@ -255,9 +256,10 @@ def test_cancelled_run_that_raises_reports_the_timeout(processing, plugin_handle
 
 
 class _Raster:
-    def __init__(self, handlers, lid, name, provider="gdal", crs="EPSG:32631"):
+    def __init__(self, handlers, lid, name, provider="gdal", crs="EPSG:32631", extent=None):
         self._type = handlers.processing.LAYER_RASTER
         self._id, self._name, self._provider, self._crs = lid, name, provider, crs
+        self._extent = extent or f"extent-of-{lid}"
 
     def type(self):
         return self._type
@@ -281,10 +283,13 @@ class _Raster:
             def authid(self):
                 return crs
 
+            def __eq__(self, other):
+                return crs == other.authid()
+
         return _Crs()
 
     def extent(self):
-        return f"extent-of-{self._id}"
+        return self._extent
 
     def width(self):
         return 4
@@ -308,7 +313,21 @@ def calculator(plugin_handlers, monkeypatch):
         def lastError(self):
             return ""
 
+    class Node:
+        """QgsRasterCalcNode for quoted references, which is all these tests use."""
+
+        def __init__(self, refs):
+            self._refs = refs
+
+        @staticmethod
+        def parseRasterCalcString(expression, error):
+            return None if expression.endswith("+") else Node(re.findall(r'"([^"]+)"', expression))
+
+        def cleanRasterReferences(self):
+            return self._refs
+
     monkeypatch.setattr(sys.modules["qgis.analysis"], "QgsRasterCalculator", Calc)
+    monkeypatch.setattr(sys.modules["qgis.analysis"], "QgsRasterCalcNode", Node)
 
     class Server(plugin_handlers.processing.ProcessingHandlers):
         LOG_TAG = "test"
@@ -382,6 +401,79 @@ def test_raster_calculator_default_reference_skips_web_rasters(calculator, plugi
 
     assert calls["args"][3] == "extent-of-dem_id"
     assert response["reference_layer_id"] == "dem_id"
+
+
+def test_raster_calculator_default_reference_is_a_raster_the_expression_uses(
+    calculator, plugin_handlers
+):
+    """An NDVI took the grid of an unrelated DEM: 31 ha of vegetation instead of 180."""
+    server, calls, load = calculator
+    load(_Raster(plugin_handlers, "dem_id", "dem"), _Raster(plugin_handlers, "s2_id", "s2"))
+
+    response = server.raster_calculator('"s2@1" * 2', "/tmp/o.tif")
+
+    assert calls["args"][3] == "extent-of-s2_id"
+    assert response["reference_layer_id"] == "s2_id"
+    assert "warnings" not in response
+
+
+def test_raster_calculator_default_reference_follows_the_expression_order(
+    calculator, plugin_handlers
+):
+    """mapLayers() is sorted by layer id, so project order says nothing to the caller."""
+    server, _, load = calculator
+    load(_Raster(plugin_handlers, "a_id", "dem"), _Raster(plugin_handlers, "b_id", "s2"))
+
+    response = server.raster_calculator('"s2@1" * "dem@1"', "/tmp/o.tif")
+
+    assert response["reference_layer_id"] == "b_id"
+    assert response["warning_count"] == 1
+    assert "'dem' is not on the grid of 's2'" in response["warnings"][0]
+
+
+def test_raster_calculator_does_not_warn_about_rasters_on_the_same_grid(
+    calculator, plugin_handlers
+):
+    server, _, load = calculator
+    load(
+        _Raster(plugin_handlers, "r", "red", extent="tile"),
+        _Raster(plugin_handlers, "n", "nir", extent="tile"),
+    )
+
+    assert "warnings" not in server.raster_calculator('"nir@1" - "red@1"', "/tmp/o.tif")
+
+
+def test_raster_calculator_does_not_question_an_explicit_reference(calculator, plugin_handlers):
+    server, _, load = calculator
+    load(_Raster(plugin_handlers, "d", "dem"), _Raster(plugin_handlers, "s", "s2"))
+
+    response = server.raster_calculator('"s2@1" * "dem@1"', "/tmp/o.tif", reference_layer="dem")
+
+    assert response["reference_layer_id"] == "d"
+    assert "warnings" not in response
+
+
+@pytest.mark.parametrize("expression", ["1 + 1", '"typo@1" * 2', '"OSM@1"'])
+def test_raster_calculator_refuses_to_guess_a_grid(calculator, plugin_handlers, expression):
+    """No usable raster in the expression: another layer's grid is not an answer."""
+    server, calls, load = calculator
+    load(
+        _Raster(plugin_handlers, "osm", "OSM", provider="wms"),
+        _Raster(plugin_handlers, "dem_id", "dem"),
+    )
+
+    with pytest.raises(plugin_handlers.processing.CommandError, match="pass reference_layer"):
+        server.raster_calculator(expression, "/tmp/o.tif")
+    assert not calls
+
+
+def test_raster_calculator_refuses_an_expression_qgis_cannot_parse(calculator, plugin_handlers):
+    server, calls, load = calculator
+    load(_Raster(plugin_handlers, "a_id", "a"))
+
+    with pytest.raises(plugin_handlers.processing.CommandError, match="Invalid raster expression"):
+        server.raster_calculator('"a@1" +', "/tmp/o.tif")
+    assert not calls
 
 
 def test_raster_calculator_failure_carries_last_error(calculator, plugin_handlers, monkeypatch):
