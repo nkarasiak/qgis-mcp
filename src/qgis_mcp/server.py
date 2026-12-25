@@ -815,7 +815,7 @@ async def save_project(ctx: Context, path: str | None = None, instance: str | No
 
 @mcp.tool(
     title="Create Checkpoint",
-    annotations=ToolAnnotations(destructiveHint=False),
+    annotations=ToolAnnotations(destructiveHint=True),
     description="Snapshot the whole project (layers, styles, labels, layouts, map themes, "
     "variables, and the features of memory layers) so restore_checkpoint can return to it. "
     "Take one before a sequence of changes you may want to undo. The user's project file is "
@@ -906,7 +906,7 @@ async def get_layers(
 
 @mcp.tool(
     title="Add Vector Layer",
-    annotations=ToolAnnotations(destructiveHint=False),
+    annotations=ToolAnnotations(destructiveHint=True),
     description="Add a vector layer (shapefile, GeoJSON, GeoPackage, etc.) to the project.",
 )
 async def add_vector_layer(
@@ -925,7 +925,7 @@ async def add_vector_layer(
 
 @mcp.tool(
     title="Add Raster Layer",
-    annotations=ToolAnnotations(destructiveHint=False),
+    annotations=ToolAnnotations(destructiveHint=True),
     description="Add a raster layer (GeoTIFF, etc.) to the project.",
 )
 async def add_raster_layer(

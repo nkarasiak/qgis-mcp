@@ -15,13 +15,13 @@ description: Reference for all qgis-mcp MCP tools, resources, and prompts (names
 | `load_project` | Load Project | destructive | Load a .qgs/.qgz file (replaces the open project; elicitation) |
 | `create_new_project` | Create New Project | destructive | Create and save new project (replaces the open project; elicitation) |
 | `save_project` | Save Project | destructive, idempotent | Save project to current or new path |
-| `create_checkpoint` | Create Checkpoint | additive | Snapshot the whole project (memory layer features included) to a temp .qgz; lists layers with uncommitted edits, which it does not hold |
+| `create_checkpoint` | Create Checkpoint | destructive | Snapshot the whole project (memory layer features included) to a temp .qgz; lists layers with uncommitted edits, which it does not hold |
 | `list_checkpoints` | List Checkpoints | readOnly | Checkpoints: id, name, created, layer_count |
 | `restore_checkpoint` | Restore Checkpoint | destructive | Put the project back as it was at a checkpoint; keeps the file name, rewinds the session journal (elicitation) |
 | `export_session` | Export Session Script | destructive | The session's mutating commands as a Python script replaying them from the QGIS console (layer ids remapped); `path` writes it, `clear` restarts the journal |
 | `get_layers` | Get Layers | readOnly | List layers with pagination (limit/offset) |
-| `add_vector_layer` | Add Vector Layer | additive | Add vector layer (shapefile, GeoJSON, etc.) |
-| `add_raster_layer` | Add Raster Layer | additive | Add raster layer (GeoTIFF, etc.) |
+| `add_vector_layer` | Add Vector Layer | destructive | Add vector layer (shapefile, GeoJSON, etc.) |
+| `add_raster_layer` | Add Raster Layer | destructive | Add raster layer (GeoTIFF, etc.) |
 | `remove_layer` | Remove Layer | destructive | Remove layer by ID (elicitation) |
 | `find_layer` | Find Layer | readOnly | Find layers by name pattern (fnmatch/substring) |
 | `create_memory_layer` | Create Memory Layer | additive | Create in-memory vector layer with fields |
