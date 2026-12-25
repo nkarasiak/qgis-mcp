@@ -49,7 +49,7 @@ This project connects [QGIS](https://qgis.org/) to [Claude AI](https://claude.ai
 
 ## Development Workflow
 
-- Start the plugin server (`Plugins` > `QGIS MCP` > `Start Server`).
+- Start the plugin server (`Plugins` > `QGIS MCP` > `Run MCP`).
 - Make your changes, then run the tests and the linters:
 
   ```bash
