@@ -29,6 +29,11 @@ def processing(plugin_handlers, monkeypatch):
     server = Server()
     server._jobs = {}  # QgisMCPServer.__init__ sets it
     calls = {"runner": None, "checked": None, "context": None}
+    registry = plugin_handlers.processing.QgsApplication.processingRegistry.return_value
+    alg = registry.algorithmById.return_value
+    names = ["INPUT", "INPUT_LAYER", "DISTANCE", "OUTPUT"]
+    monkeypatch.setattr(alg, "parameterDefinitions", lambda: [_Param(name) for name in names])
+    monkeypatch.setattr(server, "_output_paths", lambda alg, params: [])
 
     def run(algorithm, parameters, feedback=None, context=None):
         calls["runner"] = "run"
@@ -213,6 +218,28 @@ def test_unknown_algorithm_is_named_before_runAndLoadResults_trips_on_it(
     with pytest.raises(plugin_handlers.processing.CommandError, match="not found: gdal:translate"):
         server.execute_processing("gdal:translate", {"OUTPUT": "/tmp/o.tif"}, load_results=True)
     assert calls["runner"] is None
+
+
+def test_unknown_parameter_is_refused_before_processing(processing, plugin_handlers):
+    server, calls = processing
+    params = {"INPUT": "cities", "distance": 3, "OUTPUT": "memory:"}
+
+    with pytest.raises(plugin_handlers.processing.CommandError, match=r"distance.*DISTANCE"):
+        server.execute_processing("native:buffer", params)
+    assert calls["runner"] is None
+
+
+def test_batch_refuses_only_the_run_with_an_unknown_parameter(processing):
+    server, _ = processing
+    params = {"INPUT": "cities", "OUTPUT": "memory:"}
+    response = server.execute_processing_batch(
+        "native:buffer", [dict(params, distance=3), dict(params, DISTANCE=3)]
+    )
+
+    bad, good = response["results"]
+    assert bad["status"] == "error"
+    assert "distance" in bad["message"] and "DISTANCE" in bad["message"]
+    assert good["status"] == "success"
 
 
 def test_batch_run_error_carries_the_reason(processing, monkeypatch):
@@ -575,7 +602,6 @@ def model(processing, plugin_handlers, monkeypatch):
         monkeypatch.setattr(alg, "parameterDefinitions", lambda: params)
 
     define("OUTPUT")
-    monkeypatch.setattr(processing[0], "_output_paths", lambda algorithm, parameters: [])
     return processing, define
 
 
