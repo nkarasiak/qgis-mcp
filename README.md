@@ -312,6 +312,8 @@ The Plugin Manager reloads the plugin when it updates it, which stops the server
 
 All tools are async with human-readable titles. Read-only, destructive and idempotent tools carry the matching MCP annotation. Destructive tools rely on your client's own confirmation gate, which reads the `destructive` annotation; set `QGIS_MCP_AUTO_CONFIRM=0` to have the server elicit a second confirmation as well (this needs a client that supports MCP elicitation). Long-running tools report progress via MCP logging.
 
+For `execute_processing` and `execute_processing_batch`, use the exact parameter names from `get_algorithm_help` (for example, `DISTANCE` for `native:buffer`). An unknown name fails that run and the error lists the accepted names.
+
 ### Compound tool mode
 
 Set `QGIS_MCP_TOOL_MODE=compound` to reduce the granular tools to 27 grouped tools (every granular command stays reachable), cutting schema overhead per LLM turn. Each compound tool takes an `action` parameter plus a `params` object holding that action's parameters:
