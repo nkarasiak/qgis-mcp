@@ -5,6 +5,7 @@ QGIS MCP Server - Exposes QGIS operations as MCP tools, resources, and prompts.
 
 import asyncio
 import contextlib
+import functools
 import json
 import logging
 import os
@@ -36,9 +37,9 @@ try:
 except ImportError:  # mcp < 2.0 has no back-channel concept (initialize() is always duplex)
     NoBackChannelError = ()  # `except ():` catches nothing
 try:
-    from mcp.server.fastmcp.exceptions import ToolError
+    from mcp.server.fastmcp.exceptions import ResourceError, ToolError
 except ImportError:  # mcp >= 2.0; only ToolError text reaches the client on mcp >= 2.1
-    from mcp.server.mcpserver.exceptions import ToolError
+    from mcp.server.mcpserver.exceptions import ResourceError, ToolError
 from mcp.types import (
     Annotations,
     Completion,
@@ -610,7 +611,7 @@ def _cache_as_resource(data: Any) -> str:
 def cached_resource(cache_id: str) -> str:
     """Register an MCP resource handler for cached data."""
     if cache_id not in _resource_cache:
-        raise ToolError(f"Cache ID not found: {cache_id}")
+        raise ResourceError(f"Cache ID not found: {cache_id}")
     return _resource_cache[cache_id]
 
 
@@ -3559,11 +3560,29 @@ async def handle_completion(ref, argument: CompletionArgument, context=None):
 _IMPLICIT = " (implicit instance - use the equivalent tool with instance= for another)"
 
 
+def _resource_errors(read):
+    """Let a resource say why it failed.
+
+    mcp >= 2.1 shows the client a resource's failure only when it is a ResourceError;
+    the ToolError _send() raises becomes "Error creating resource from template".
+    """
+
+    @functools.wraps(read)
+    async def wrapper(*args, **kwargs):
+        try:
+            return await read(*args, **kwargs)
+        except ToolError as exc:
+            raise ResourceError(str(exc)) from exc
+
+    return wrapper
+
+
 @mcp.resource(
     "qgis://info",
     name="qgis_info",
     description="QGIS version, profile, and plugin count" + _IMPLICIT,
 )
+@_resource_errors
 async def qgis_info_resource() -> str:
     return json.dumps(await _send("get_qgis_info"))
 
@@ -3573,6 +3592,7 @@ async def qgis_info_resource() -> str:
     name="project_info",
     description="Current project metadata, CRS, layer count, layer summary" + _IMPLICIT,
 )
+@_resource_errors
 async def project_info_resource() -> str:
     return json.dumps(await _send("get_project_info"))
 
@@ -3582,6 +3602,7 @@ async def project_info_resource() -> str:
     name="layer_list",
     description="All layers with IDs, names, types, visibility" + _IMPLICIT,
 )
+@_resource_errors
 async def layers_resource() -> str:
     return json.dumps(await _send("get_layers"))
 
@@ -3592,6 +3613,7 @@ async def layers_resource() -> str:
     description="Detailed layer info: CRS, extent, fields, feature count, source, provider"
     + _IMPLICIT,
 )
+@_resource_errors
 async def layer_info_resource(layer_id: str) -> str:
     return json.dumps(await _send("get_layer_info", {"layer_id": layer_id}))
 
@@ -3601,6 +3623,7 @@ async def layer_info_resource(layer_id: str) -> str:
     name="layer_features",
     description="Sample features (first 10) from a vector layer" + _IMPLICIT,
 )
+@_resource_errors
 async def layer_features_resource(layer_id: str) -> str:
     # No limit: the plugin's default is 10, or its read cap when that is lower.
     return json.dumps(await _send("get_layer_features", {"layer_id": layer_id}))
@@ -3611,6 +3634,7 @@ async def layer_features_resource(layer_id: str) -> str:
     name="layer_schema",
     description="Field names, types, and lengths for a vector layer" + _IMPLICIT,
 )
+@_resource_errors
 async def layer_schema_resource(layer_id: str) -> str:
     return json.dumps(await _send("get_layer_schema", {"layer_id": layer_id}))
 
