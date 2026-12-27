@@ -515,3 +515,74 @@ def test_a_missing_qml_file_is_a_command_error(server, vector, plugin_handlers, 
     """OSError escaped as an internal error with a CRITICAL traceback in the QGIS log."""
     with pytest.raises(plugin_handlers.layers.CommandError, match="Cannot read QML file"):
         server.apply_style_qml("lid", path=str(tmp_path / "missing.qml"))
+
+
+@pytest.fixture
+def unavailable(vector, project):
+    """A layer whose data source QGIS could not open; reading it would connect again (#97)."""
+    vector.isValid.return_value = False
+    vector.name.return_value = "roads"
+    vector.source.return_value = "dbname=x"
+    project.mapLayers.return_value = {"lid": vector}
+    return vector
+
+
+def test_unavailable_layer_is_listed_without_being_read(server, unavailable):
+    assert server.get_layers()["layers"][0]["feature_count"] is None
+    assert server.get_layer_info("lid")["feature_count"] is None
+
+    unavailable.featureCount.assert_not_called()
+
+
+@pytest.mark.parametrize(
+    ("command", "args"),
+    [
+        ("get_layer_features", {}),
+        ("delete_features", {"fids": [1]}),
+        ("export_layer", {"output_path": "/tmp/x.gpkg"}),
+        ("duplicate_layer", {}),
+    ],
+)
+def test_unavailable_layer_is_refused_before_it_is_read(
+    server, unavailable, CommandError, command, args
+):
+    with pytest.raises(CommandError, match="'roads' is unavailable"):
+        getattr(server, command)("lid", **args)
+
+    unavailable.featureCount.assert_not_called()
+    unavailable.clone.assert_not_called()
+
+
+def test_execute_sql_leaves_out_unavailable_layers(server, unavailable, CommandError):
+    with pytest.raises(CommandError, match="No vector layers available"):
+        server.execute_sql("SELECT 1")
+    with pytest.raises(CommandError, match="'roads' is unavailable"):
+        server.execute_sql("SELECT 1", layers=["lid"])
+
+
+def test_identify_reports_an_unavailable_layer_as_skipped(server, project, unavailable):
+    unavailable.id.return_value = "lid"
+    node = MagicMock(**{"layer.return_value": unavailable, "isVisible.return_value": True})
+    project.layerTreeRoot.return_value.findLayers.return_value = [node]
+
+    result = server.identify_features([0.0, 0.0])
+
+    assert result["skipped_layers"] == [{"layer_id": "lid", "reason": "data source unavailable"}]
+    unavailable.getFeatures.assert_not_called()
+
+
+@pytest.mark.parametrize("order", [("up", "down"), ("down", "up")])
+def test_execute_sql_does_not_let_availability_pick_between_two_names(
+    server, project, plugin_handlers, CommandError, order
+):
+    layers = {}
+    for lid in order:
+        layers[lid] = MagicMock(
+            **{"name.return_value": "roads", "isValid.return_value": lid == "up"}
+        )
+        layers[lid].type.return_value = plugin_handlers.base.LAYER_VECTOR
+    project.mapLayers.return_value = layers
+    project.mapLayer.side_effect = layers.get
+
+    with pytest.raises(CommandError, match="named 'roads'"):
+        server.execute_sql("SELECT * FROM roads")

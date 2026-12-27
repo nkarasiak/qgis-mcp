@@ -394,3 +394,69 @@ def test_showing_a_layer_in_a_hidden_group_says_so(qgis, points):
     finally:
         qgis("remove_layer", layer_id=points)
         run(qgis, group + "g.parent().removeChildNode(g)")
+
+
+UNAVAILABLE_LAYER = """
+import builtins
+class Prompts(QgsCredentials):
+    count = 0
+    def request(self, realm, username, password, message):
+        Prompts.count += 1
+        return False, username, password
+    def requestMasterPassword(self, password, stored):
+        return False, password
+builtins.mcp_prompts = (QgsCredentials.instance(), Prompts())
+builtins.mcp_prompts[1].setInstance(builtins.mcp_prompts[1])
+uri = "dbname='x' host=127.0.0.1 port=1 user='u' password='p' key='id' type=Point "
+uri += 'table="public"."t" (geom)'
+layer = QgsVectorLayer(uri, "mcp_unavailable", "postgres")
+Prompts.count = 0
+QgsProject.instance().addMapLayer(layer)
+print(layer.id())
+"""
+
+
+@pytest.fixture
+def unavailable(qgis):
+    """A PostgreSQL layer nothing answers for, and the count of password prompts since."""
+    layer_id = run(qgis, UNAVAILABLE_LAYER)
+    try:
+        yield (
+            layer_id,
+            lambda: run(qgis, "import builtins\nprint(builtins.mcp_prompts[1].count)"),
+        )
+    finally:
+        run(
+            qgis,
+            "import builtins\nprevious, mine = builtins.mcp_prompts\n"
+            "mine.setInstance(previous)\ndel builtins.mcp_prompts",
+        )
+
+
+def test_an_unavailable_layer_never_asks_for_a_password(qgis, points, unavailable, tmp_path):
+    """Reading it reconnects; in a QGIS window that is a modal dialog that blocks QGIS (#97)."""
+    lid, prompts = unavailable
+    listed = {lyr["id"]: lyr for lyr in qgis("get_layers", limit=1000)["layers"]}
+    assert listed[lid]["feature_count"] is None
+    assert listed[points]["feature_count"] == 5
+    info = qgis("get_layer_info", layer_id=lid)
+    assert (info["is_valid"], info["feature_count"]) == (False, None)
+
+    output = tmp_path / "x.gpkg"
+    for command, params in {
+        "get_layer_features": {},
+        "delete_features": {"fids": [1]},
+        "add_features": {"features": [{"attributes": {}, "geometry_wkt": "POINT(0 0)"}]},
+        "field_calculator": {"field_name": "a", "expression": "1"},
+        "export_layer": {"output_path": str(output)},
+        "duplicate_layer": {},
+    }.items():
+        message = qgis.refused(command, layer_id=lid, **params)
+        assert "'mcp_unavailable' is unavailable" in message, command
+    assert not output.exists()
+    rows = qgis("execute_sql", query="SELECT count(*) AS c FROM points")["rows"]
+    assert rows == [{"c": 5}]
+    identified = qgis("identify_features", point=[1, 1], tolerance=0.1)
+    assert {"layer_id": lid, "reason": "data source unavailable"} in identified["skipped_layers"]
+
+    assert prompts() == "0"

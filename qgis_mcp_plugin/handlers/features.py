@@ -855,6 +855,7 @@ class FeatureHandlers:
         explicit = bool(layers)
         src_ids = layers or list(project.mapLayers().keys())
         sources = []
+        unavailable = []
         for lid in src_ids:
             lyr = self._layer(lid)
             # A virtual layer can only join vector sources; a raster (or any
@@ -865,13 +866,18 @@ class FeatureHandlers:
                         f"Layer '{lyr.name()}' is not a vector layer - cannot be queried"
                     )
                 continue
-            if lyr.name() in sources:
+            if explicit:
+                self._require_available(lyr)
+            if lyr.name() in sources + unavailable:
                 # Two sources under one table name: the query reads one of
                 # them without saying which.
                 raise CommandError(
                     f"Two queried layers are named '{lyr.name()}'; rename one or pass "
                     "'layers' to pick which to query"
                 )
+            if not lyr.isValid():
+                unavailable.append(lyr.name())
+                continue
             definition.addSource(lyr.name(), lid)
             sources.append(lyr.name())
         if not sources:
@@ -885,9 +891,10 @@ class FeatureHandlers:
             definition.setUid(uid_field)
         vlayer = QgsVectorLayer(definition.toString(), layer_name, "virtual")
         if not vlayer.isValid():
+            left_out = f"; unavailable layers: {sorted(unavailable)}" if unavailable else ""
             raise CommandError(
                 f"Invalid SQL/virtual layer for query: {query} "
-                f"(available table names: {sorted(sources)}){self._load_error(vlayer)}"
+                f"(available table names: {sorted(sources)}{left_out}){self._load_error(vlayer)}"
             )
         if as_layer:
             project.addMapLayer(vlayer)
@@ -958,6 +965,9 @@ class FeatureHandlers:
         capped = False
         for layer in targets:
             if layer is None or layer.type() != LAYER_VECTOR:
+                continue
+            if not layer.isValid():
+                skipped.append({"layer_id": layer.id(), "reason": "data source unavailable"})
                 continue
             if remaining is not None and remaining <= 0:
                 capped = True
