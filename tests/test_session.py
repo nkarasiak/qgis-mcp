@@ -330,13 +330,20 @@ def algorithm(plugin_handlers, monkeypatch):
     processing = plugin_handlers.processing
     alg = MagicMock()
     alg.flags.return_value = 0
-    alg.destinationParameterDefinitions.return_value = [_Param("OUTPUT")]
+
+    class Output(_Param):
+        pass
+
+    output = Output("OUTPUT")
+    alg.parameterDefinitions.return_value = [_Param("INPUT"), output]
+    alg.destinationParameterDefinitions.return_value = [output]
     alg.checkParameterValues.return_value = (True, "")
     registry = processing.QgsApplication.processingRegistry.return_value
     monkeypatch.setattr(registry, "algorithmById", lambda alg_id: alg)
     monkeypatch.setattr(processing, "PROC_ALG_NO_THREADING", 4)
+    monkeypatch.setattr(sys.modules["qgis.core"], "QgsProcessingDestinationParameter", Output)
     # OUTPUT is a feature sink: a temporary one is a memory layer the job would drop.
-    monkeypatch.setattr(sys.modules["qgis.core"], "QgsProcessingParameterFeatureSink", _Param)
+    monkeypatch.setattr(sys.modules["qgis.core"], "QgsProcessingParameterFeatureSink", Output)
     monkeypatch.setitem(sys.modules, "processing.tools", MagicMock())
     # The stub feedback base answers every call with None; QGIS's reports a float.
     monkeypatch.setattr(processing._CollectingFeedback, "progress", lambda self: 0.0, raising=False)

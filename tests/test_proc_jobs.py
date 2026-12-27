@@ -30,6 +30,7 @@ def server(plugin_handlers, monkeypatch):
     processing = plugin_handlers.processing
     alg = MagicMock()
     alg.flags.return_value = 0
+    alg.parameterDefinitions.return_value = [_Param("RASTER_BAND"), _Param("OUTPUT")]
     alg.destinationParameterDefinitions.return_value = [_Param("OUTPUT")]
     alg.checkParameterValues.return_value = (True, "")
     registry = processing.QgsApplication.processingRegistry.return_value
@@ -53,6 +54,34 @@ def server(plugin_handlers, monkeypatch):
     srv._jobs = {}
     srv._job_ids = iter(range(1, 100))
     return srv
+
+
+@pytest.fixture
+def buffer_task(plugin_handlers, monkeypatch, server):
+    processing = plugin_handlers.processing
+    alg = processing.QgsApplication.processingRegistry().algorithmById("native:buffer")
+    alg.parameterDefinitions.return_value = [_Param("DISTANCE"), _Param("OUTPUT")]
+    task = MagicMock()
+    monkeypatch.setattr(sys.modules["qgis.core"], "QgsProcessingAlgRunnerTask", task)
+    feedback = MagicMock(isCanceled=lambda: False, progress=lambda: 0)
+    monkeypatch.setattr(processing, "_CollectingFeedback", lambda: feedback)
+    monkeypatch.setattr(server, "_output_paths", lambda algorithm, parameters: [])
+    return task
+
+
+def test_job_refuses_unknown_parameter_before_preparing_task(server, plugin_handlers, buffer_task):
+    processing = plugin_handlers.processing
+    with pytest.raises(processing.CommandError, match=r"distance.*native:buffer.*DISTANCE.*OUTPUT"):
+        server.start_processing_job("native:buffer", {"distance": 3}, load_results=True)
+
+    buffer_task.assert_not_called()
+    assert server._jobs == {}
+
+
+def test_job_passes_exact_parameter_name_to_task(server, buffer_task):
+    job = server.start_processing_job("native:buffer", {"DISTANCE": 3}, load_results=True)
+    assert job["state"] == "running"
+    assert buffer_task.call_args.args[1]["DISTANCE"] == 3
 
 
 def test_a_task_qgis_cancelled_before_it_started_is_refused(server, plugin_handlers, tmp_path):
