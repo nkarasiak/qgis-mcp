@@ -868,16 +868,16 @@ class FeatureHandlers:
                 continue
             if explicit:
                 self._require_available(lyr)
-            elif not lyr.isValid():
-                unavailable.append(lyr.name())
-                continue
-            if lyr.name() in sources:
+            if lyr.name() in sources + unavailable:
                 # Two sources under one table name: the query reads one of
                 # them without saying which.
                 raise CommandError(
                     f"Two queried layers are named '{lyr.name()}'; rename one or pass "
                     "'layers' to pick which to query"
                 )
+            if not lyr.isValid():
+                unavailable.append(lyr.name())
+                continue
             definition.addSource(lyr.name(), lid)
             sources.append(lyr.name())
         if not sources:

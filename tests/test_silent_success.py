@@ -569,3 +569,20 @@ def test_identify_reports_an_unavailable_layer_as_skipped(server, project, unava
 
     assert result["skipped_layers"] == [{"layer_id": "lid", "reason": "data source unavailable"}]
     unavailable.getFeatures.assert_not_called()
+
+
+@pytest.mark.parametrize("order", [("up", "down"), ("down", "up")])
+def test_execute_sql_does_not_let_availability_pick_between_two_names(
+    server, project, plugin_handlers, CommandError, order
+):
+    layers = {}
+    for lid in order:
+        layers[lid] = MagicMock(
+            **{"name.return_value": "roads", "isValid.return_value": lid == "up"}
+        )
+        layers[lid].type.return_value = plugin_handlers.base.LAYER_VECTOR
+    project.mapLayers.return_value = layers
+    project.mapLayer.side_effect = layers.get
+
+    with pytest.raises(CommandError, match="named 'roads'"):
+        server.execute_sql("SELECT * FROM roads")
