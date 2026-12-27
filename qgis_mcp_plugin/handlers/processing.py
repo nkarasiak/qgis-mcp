@@ -143,6 +143,14 @@ def _warnings(feedback):
     return {"warnings": feedback.errors, "warning_count": feedback.error_count}
 
 
+def _check_parameter_names(algorithm, definitions, parameters):
+    # Processing silently ignores unknown keys and uses the defaults instead.
+    names = [p.name() for p in definitions]
+    for key in parameters:
+        if key not in names:
+            raise CommandError(f"'{key}' is not a parameter of {algorithm}. Parameters: {names}")
+
+
 def _match_model_parameters(definitions, parameters):
     """Map a model run's keys onto its parameter names, refusing unknown ones.
 
@@ -228,9 +236,11 @@ class ProcessingHandlers:
 
         # runAndLoadResults dereferences an unknown algorithm before checking it
         # ("'NoneType' object has no attribute 'parameterDefinitions'").
-        registry = QgsApplication.processingRegistry()
-        if isinstance(algorithm, str) and registry.algorithmById(algorithm) is None:
-            raise CommandError(f"Algorithm not found: {algorithm}")
+        if isinstance(algorithm, str):
+            alg = QgsApplication.processingRegistry().algorithmById(algorithm)
+            if alg is None:
+                raise CommandError(f"Algorithm not found: {algorithm}")
+            _check_parameter_names(algorithm, alg.parameterDefinitions(), parameters)
         if feedback is None:
             feedback = _ResponsiveFeedback(self._PROCESSING_TIMEOUT)
         declared = dict(parameters)
@@ -469,6 +479,7 @@ class ProcessingHandlers:
         alg = QgsApplication.processingRegistry().algorithmById(algorithm)
         if alg is None:
             raise CommandError(f"Algorithm not found: {algorithm}")
+        _check_parameter_names(algorithm, alg.parameterDefinitions(), parameters)
         if alg.flags() & PROC_ALG_NO_THREADING:
             raise CommandError(
                 f"{algorithm} must run on QGIS's main thread, so it cannot be a "
