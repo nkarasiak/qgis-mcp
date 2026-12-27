@@ -177,13 +177,28 @@ class HandlerBase:
             raise LayerNotFound(layer_id)
         return layer
 
+    @staticmethod
+    def _require_available(layer):
+        """*layer*, or raise when QGIS could not open its data source.
+
+        Such a layer stays in the project, and reading it makes the provider
+        connect again: a PostgreSQL one then blocks until the connection times
+        out and, in a QGIS window, on the modal credentials dialog (#97).
+        """
+        if not layer.isValid():
+            raise CommandError(
+                f"'{layer.name()}' is unavailable: QGIS could not open its data source. "
+                "Once the source is reachable again, reload the project"
+            )
+        return layer
+
     @classmethod
     def _get_vector_layer(cls, layer_id):
-        """The layer with *layer_id*, or raise unless it is a vector layer."""
+        """The layer with *layer_id*, or raise unless it is a readable vector layer."""
         layer = cls._layer(layer_id)
         if layer.type() != LAYER_VECTOR:
             raise WrongLayerType(f"Not a vector layer: {layer_id}")
-        return layer
+        return cls._require_available(layer)
 
     @classmethod
     def _get_writable_vector_layer(cls, layer_id):
@@ -203,11 +218,11 @@ class HandlerBase:
 
     @classmethod
     def _get_raster_layer(cls, layer_id):
-        """The layer with *layer_id*, or raise unless it is a raster layer."""
+        """The layer with *layer_id*, or raise unless it is a readable raster layer."""
         layer = cls._layer(layer_id)
         if layer.type() != LAYER_RASTER:
             raise WrongLayerType(f"Not a raster layer: {layer_id}")
-        return layer
+        return cls._require_available(layer)
 
     @staticmethod
     def _parse_crs(crs):

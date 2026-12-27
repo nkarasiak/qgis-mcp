@@ -137,6 +137,14 @@ class LayerHandlers:
             },
         )
 
+    @staticmethod
+    def _feature_count(layer):
+        """The layer's feature count, None when its data source could not be opened.
+
+        Asking would make the provider connect again, see _require_available().
+        """
+        return layer.featureCount() if layer.isValid() else None
+
     @command
     def get_layers(self, limit=50, offset=0, **kwargs):
         project = QgsProject.instance()
@@ -158,7 +166,10 @@ class LayerHandlers:
 
             if layer.type() == LAYER_VECTOR:
                 layer_info.update(
-                    {"feature_count": layer.featureCount(), "geometry_type": layer.geometryType()}
+                    {
+                        "feature_count": self._feature_count(layer),
+                        "geometry_type": layer.geometryType(),
+                    }
                 )
             elif layer.type() == LAYER_RASTER:
                 layer_info.update({"width": layer.width(), "height": layer.height()})
@@ -274,7 +285,7 @@ class LayerHandlers:
         }
 
         if layer.type() == LAYER_VECTOR:
-            info["feature_count"] = layer.featureCount()
+            info["feature_count"] = self._feature_count(layer)
             info["geometry_type"] = layer.geometryType()
             info["fields"] = [
                 {"name": f.name(), "type": f.typeName(), "length": f.length()}
@@ -370,7 +381,7 @@ class LayerHandlers:
     def duplicate_layer(self, layer_id, new_name=None, **kwargs):
         """Duplicate a layer (with its style) under a new name."""
         project = QgsProject.instance()
-        layer = self._layer(layer_id)
+        layer = self._require_available(self._layer(layer_id))
         clone = layer.clone()
         clone.setName(new_name or f"{layer.name()} copy")
         project.addMapLayer(clone)
@@ -817,7 +828,7 @@ class LayerHandlers:
         self, layer_id, output_path, target_crs=None, filter_expression=None, **kwargs
     ):
         """Export a vector/raster layer to disk. target_crs reprojects; format by extension."""
-        layer = self._layer(layer_id)
+        layer = self._require_available(self._layer(layer_id))
         self._check_output_file(output_path, layer)
         if target_crs:
             self._parse_crs(target_crs)  # an invalid one wrote a file without a CRS
