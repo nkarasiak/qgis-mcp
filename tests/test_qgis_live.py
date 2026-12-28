@@ -1,3 +1,4 @@
+import json
 import os
 import shutil
 import sys
@@ -1891,3 +1892,66 @@ def test_get_label_diagnostics_canvas_and_layout(client):
     finally:
         client.send_command("remove_layout", {"layout_name": layout_name})
         client.send_command("remove_layer", {"layer_id": layer_id})
+
+
+_CONFIGURATOR = """
+import json, os, sys
+from pathlib import Path
+from qgis.core import QgsSettings
+from qgis.utils import iface, plugins
+name = next(n for n, p in plugins.items() if type(p).__name__ == "QgisMCPPlugin")
+mod = sys.modules[name + ".configurator"]
+home = Path({home!r})
+keys = ["qgis_mcp/configurator/" + k for k in ("client", "mode", "refresh")]
+before = [QgsSettings().value(k) for k in keys]
+codex_home = os.environ.get("CODEX_HOME")
+os.environ["CODEX_HOME"] = str(home)
+out = {{}}
+try:
+    for k in keys:
+        QgsSettings().remove(k)
+    dialog = mod.MCPConfiguratorDialog(iface)
+    dialog.client_combo.setCurrentText("codex")
+    out["enabled"] = dialog.apply_btn.isEnabled()
+    out["preview"] = dialog.preview_edit.toPlainText()
+    dialog.refresh_check.setChecked(True)
+    again = mod.MCPConfiguratorDialog(iface)
+    out["reopened"] = [again.client_combo.currentText(), again.refresh_check.isChecked()]
+    (home / "config.toml").write_text({mine!r}, encoding="utf-8")
+    again = mod.MCPConfiguratorDialog(iface)
+    out["with_entry"] = [again.client_combo.currentText(), again.refresh_check.isChecked()]
+    out["file_client"] = mod.toml_edit.tomllib is not None
+    if out["file_client"]:
+        again.apply_btn.click()
+        out["status"] = again.status_label.text()
+        out["config"] = (home / "config.toml").read_text(encoding="utf-8")
+finally:
+    if codex_home is None:
+        del os.environ["CODEX_HOME"]
+    else:
+        os.environ["CODEX_HOME"] = codex_home
+    for k, v in zip(keys, before):
+        QgsSettings().remove(k) if v is None else QgsSettings().setValue(k, v)
+print(json.dumps(out))
+"""
+
+
+def test_configurator_applies_codex_and_remembers_its_choices(client, tmp_path):
+    """Apply Config was greyed out for Codex, and reopening the dialog reset it (#102)."""
+    mine = '# mine\n[mcp_servers.qgis]\ncommand = "old"\n\n[mcp_servers.qgis.env]\nA = "1"\n'
+    code = _CONFIGURATOR.format(home=str(tmp_path), mine=mine)
+    response = client.send_command("execute_code", {"code": code})
+    result = response["result"]
+    assert result["executed"], result
+    out = json.loads(result["stdout"])
+
+    assert out["reopened"] == ["codex", True]
+    if not out["file_client"]:
+        pytest.skip("this QGIS has Python < 3.11, which cannot read TOML")
+    assert out["with_entry"] == ["codex", False], "an existing entry shows its own choice"
+    assert out["enabled"]
+    assert out["preview"].startswith("[mcp_servers.qgis]\n")
+    assert "Configured" in out["status"]
+    assert out["config"].startswith("# mine\n[mcp_servers.qgis]\n")
+    assert "qgis-mcp-server" in out["config"]
+    assert 'A = "1"' in out["config"]

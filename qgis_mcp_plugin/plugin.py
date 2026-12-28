@@ -5,6 +5,7 @@ configurator in :mod:`qgis_mcp_plugin.configurator`.
 """
 
 import contextlib
+import copy
 import os
 from pathlib import Path
 
@@ -47,7 +48,7 @@ from .configurator import (
     _remove_refresh_from_entry,
     config_section,
     load_config,
-    write_json_atomic,
+    save_entry,
 )
 from .constants import (
     DEFAULT_PORT,
@@ -405,8 +406,8 @@ class QgisMCPPlugin:
                 entry = config_section(data, key).get("qgis")
                 if not plain or not _qgis_entry_has_refresh(entry):
                     continue
-                _remove_refresh_from_entry(entry)
-                write_json_atomic(path, data)
+                new = _remove_refresh_from_entry(copy.deepcopy(entry))
+                save_entry(path, data, key, new)
                 updated.append(client)
             except (OSError, ValueError) as e:
                 QgsMessageLog.logMessage(

@@ -28,6 +28,7 @@ from qgis.PyQt.QtWidgets import (
     QVBoxLayout,
 )
 
+from . import toml_edit
 from .compat import MSG_CRITICAL, MSG_INFO, TEXT_SELECTABLE_BY_MOUSE
 from .constants import (
     DEFAULT_PORT,
@@ -44,8 +45,8 @@ UVX_VERSION_FIX = "uv cache clean qgis-mcp"
 UV_INSTALL_URL = "https://docs.astral.sh/uv/getting-started/installation/"
 
 
-def write_json_atomic(path, data):
-    """Write JSON to ``path`` through a temporary file, then rename it into place.
+def write_text_atomic(path, text, newline=None):
+    """Write *text* to ``path`` through a temporary file, then rename it into place.
 
     These are the user's own MCP client configs. A write that dies partway (full
     disk, QGIS killed) would otherwise leave one truncated and unparseable, and
@@ -62,19 +63,60 @@ def write_json_atomic(path, data):
     # is never readable by others before copymode gives it the original's mode.
     fd, tmp = tempfile.mkstemp(dir=str(path.parent), prefix=path.name + ".", suffix=".tmp")
     try:
-        with os.fdopen(fd, "w", encoding="utf-8") as f:
-            json.dump(data, f, indent=2)
-            f.write("\n")
+        with os.fdopen(fd, "w", encoding="utf-8", newline=newline) as f:
+            f.write(text)
         if path.exists():
             shutil.copymode(path, tmp)
             backup = path.with_name(path.name + ".qgis-mcp.bak")
             if not backup.exists():
-                shutil.copy2(path, backup)
+                _copy_private(path, backup)
         os.replace(tmp, path)
     except BaseException:
         with contextlib.suppress(OSError):
             os.remove(tmp)
         raise
+
+
+def _copy_private(path, copy):
+    """Copy *path*, never readable by others or half written under the new name."""
+    fd, tmp = tempfile.mkstemp(dir=str(copy.parent), prefix=copy.name + ".", suffix=".tmp")
+    os.close(fd)
+    try:
+        shutil.copy2(path, tmp)
+        os.replace(tmp, copy)
+    except BaseException:
+        with contextlib.suppress(OSError):
+            os.remove(tmp)
+        raise
+
+
+def write_json_atomic(path, data):
+    """Write *data* to ``path`` as JSON, see write_text_atomic()."""
+    write_text_atomic(path, json.dumps(data, indent=2) + "\n")
+
+
+def save_entry(path, data, key, entry):
+    """Write *entry* as the 'qgis' server under *key* of the config *path*.
+
+    *data* is what load_config() read from it. JSON is written back whole; of a
+    TOML file only the entry's own lines change, so its comments stay.
+    """
+    if path.suffix == ".toml":
+        text = _read_text(path) if path.exists() else ""
+        if toml_edit.loads(text) != data:
+            raise ValueError("the file has just been changed by another program, try again")
+        write_text_atomic(path, toml_edit.with_entry(text, key, "qgis", entry), newline="")
+        return
+    section = config_section(data, key)
+    section["qgis"] = entry
+    data[key] = section
+    write_json_atomic(path, data)
+
+
+def _read_text(path):
+    """A config file's text, line ends as they are and without a BOM."""
+    with open(path, encoding="utf-8-sig", newline="") as f:
+        return f.read()
 
 
 def _jsonc_to_json(text):
@@ -96,10 +138,11 @@ def load_config(path):
     file back would delete them, so callers must not. ``utf-8-sig`` so a BOM a
     Windows editor left is fine. An empty file is an empty config.
     """
-    with open(path, encoding="utf-8-sig") as f:
-        text = f.read()
+    text = _read_text(path)
     if not text.strip():
         return {}, True
+    if Path(path).suffix == ".toml":
+        return toml_edit.loads(text), True  # save_entry() keeps its comments
     plain = True
     try:
         data = json.loads(text)
@@ -231,6 +274,15 @@ def _client_config_registry(repo_dir):
     # Hermes desktop app (Windows) - YAML-based config, handled as print_only
     hermes_cfg = appdata / "Hermes" / "config.yaml" if sys.platform == "win32" and appdata else None
 
+    # Reading TOML takes Python 3.11; without it, show the command to run. Its
+    # `mcp add` has no scope flag, unlike Claude Code's (#50).
+    codex_cfg = Path(os.environ.get("CODEX_HOME", home / ".codex")) / "config.toml"
+    codex = (
+        {"path": codex_cfg, "key": "mcp_servers"}
+        if toml_edit.tomllib
+        else {"print_only": True, "entry_format": "claude_cli", "cli": "codex"}
+    )
+
     # Clients sharing Claude Desktop's mcpServers + command/args schema.
     kimi_cfg = Path(os.environ.get("KIMI_CODE_HOME", home / ".kimi-code")) / "mcp.json"
     gemini_cfg = home / ".gemini" / "settings.json"
@@ -246,8 +298,7 @@ def _client_config_registry(repo_dir):
         "zed": {"path": zed_cfg, "key": "context_servers"},
         "opencode": {"path": opencode_cfg, "key": "mcp"},
         "claude-code": {"print_only": True, "entry_format": "claude_cli", "cli": "claude"},
-        # Codex uses the same `<bin> mcp add` shape but has no scope flag (#50).
-        "codex": {"print_only": True, "entry_format": "claude_cli", "cli": "codex"},
+        "codex": codex,
         "hermes": {"print_only": True, "entry_format": "hermes", "hermes_cfg": hermes_cfg},
         "kimi": {"path": kimi_cfg, "key": "mcpServers"},
         "gemini": {"path": gemini_cfg, "key": "mcpServers"},
@@ -265,12 +316,20 @@ def _qgis_entry_command_args(entry):
     return cmd, entry.get("args", [])
 
 
+def _refresh_flag_index(args):
+    """Where args say "--refresh-package qgis-mcp", None when they do not."""
+    for i, arg in enumerate(args[:-1]):
+        if arg == "--refresh-package" and args[i + 1] == "qgis-mcp":
+            return i
+    return None
+
+
 def _qgis_entry_has_refresh(entry):
     """True when a remote uvx 'qgis' entry has --refresh-package (fails offline)."""
     command, args = _qgis_entry_command_args(entry)
     if command != "uvx" or not isinstance(args, list) or "qgis-mcp-server" not in args:
         return False  # local mode / unknown - leave alone
-    return "--refresh-package" in args
+    return _refresh_flag_index(args) is not None
 
 
 def _remove_refresh_from_entry(entry):
@@ -284,12 +343,10 @@ def _remove_refresh_from_entry(entry):
     args = entry.get("args")
     if not isinstance(args, list):
         return entry
-    try:
-        idx = args.index("--refresh-package")
-    except ValueError:
-        return entry
-    end = idx + 2  # the flag and its value
-    del args[idx:end]
+    idx = _refresh_flag_index(args)
+    if idx is not None:
+        del args[idx]
+        del args[idx]
     return entry
 
 
@@ -312,7 +369,7 @@ class MCPConfiguratorDialog(QDialog):
         self.repo_dir = Path(__file__).resolve().parent.parent
 
         self.init_ui()
-        self.refresh_status()
+        self._show_client()
 
     def init_ui(self):
         self.setStyleSheet(
@@ -381,6 +438,8 @@ class MCPConfiguratorDialog(QDialog):
             ]
         )
         self.client_combo.setMinimumWidth(180)
+        saved = self.client_combo.findText(self._saved("client", ""))
+        self.client_combo.setCurrentIndex(max(saved, 0))
         self.client_combo.currentTextChanged.connect(self._on_client_selected)
         client_row.addWidget(self.client_combo)
 
@@ -391,7 +450,9 @@ class MCPConfiguratorDialog(QDialog):
             "Remote: install MCP server on-the-fly via uvx (no clone needed).\n"
             "Local: run MCP server from your git clone via uv."
         )
-        self.mode_combo.currentTextChanged.connect(self._on_client_changed)
+        if self._is_dev_install() and self._saved("mode", "") == "local":
+            self.mode_combo.setCurrentIndex(1)
+        self.mode_combo.currentTextChanged.connect(self._on_mode_changed)
         self.mode_combo.setVisible(self._is_dev_install())
         client_row.addWidget(self.mode_combo)
         client_row.addStretch()
@@ -408,8 +469,7 @@ class MCPConfiguratorDialog(QDialog):
             "Leave unchecked to install the server release matching this plugin's version\n"
             "(works offline once cached; click Apply again after updating the plugin)."
         )
-        self.refresh_check.setChecked(False)
-        self.refresh_check.toggled.connect(self._on_client_changed)
+        self.refresh_check.toggled.connect(self._on_refresh_toggled)
         client_form.addWidget(self.refresh_check)
 
         self.autostart_check = QCheckBox("Start MCP server automatically when QGIS opens")
@@ -544,14 +604,42 @@ class MCPConfiguratorDialog(QDialog):
                     return str(p)
         return None
 
-    def _on_client_selected(self):
-        """Show the client's own "Always pull latest" choice, so Apply keeps it."""
-        self.refresh_check.blockSignals(True)
-        self.refresh_check.setChecked("--refresh-package" in _entry_argv(self._current_entry()))
-        self.refresh_check.blockSignals(False)
+    # The dialog is built anew each time it opens, so its choices are kept in the
+    # QGIS profile (#102).
+    @staticmethod
+    def _saved(name, default):
+        key = f"{SETTINGS_PREFIX}/configurator/{name}"
+        return QgsSettings().value(key, default, type=type(default))
+
+    @staticmethod
+    def _save(name, value):
+        QgsSettings().setValue(f"{SETTINGS_PREFIX}/configurator/{name}", value)
+
+    def _on_client_selected(self, client):
+        self._save("client", client)
+        self._show_client()
+
+    def _on_mode_changed(self, mode):
+        self._save("mode", "remote" if mode.startswith("Remote") else "local")
         self.refresh_status()
 
-    def _on_client_changed(self):
+    def _on_refresh_toggled(self, checked):
+        self._save("refresh", checked)
+        self.refresh_status()
+
+    def _show_client(self):
+        """Show the client's own "Always pull latest" choice, so Apply keeps it.
+
+        A client with no entry to read gets the last choice made here.
+        """
+        entry = self._current_entry()
+        if entry is None:
+            refresh = self._saved("refresh", False)
+        else:
+            refresh = "--refresh-package" in _entry_argv(entry)
+        self.refresh_check.blockSignals(True)
+        self.refresh_check.setChecked(refresh)
+        self.refresh_check.blockSignals(False)
         self.refresh_status()
 
     def _current_entry(self):
@@ -732,6 +820,11 @@ class MCPConfiguratorDialog(QDialog):
                     "'claude mcp remove -s user qgis' (this also drops any env settings you "
                     "gave it, such as a token):"
                 )
+            else:
+                label = (
+                    "Run this command in your terminal. It replaces a qgis entry you already "
+                    "have, with any env settings you gave it, such as a token:"
+                )
             self.preview_label.setText(label)
             self.preview_edit.setPlainText(cmd)
             return
@@ -741,8 +834,11 @@ class MCPConfiguratorDialog(QDialog):
         # kept on Apply but not shown, since they can hold a token.
         entry = self._get_server_entry(client, remote, refresh)
         entry = merged_entry(None, entry, port, self._env_key(client))
-        block = {info.get("key", "servers"): {"qgis": entry}}
-        self.preview_edit.setPlainText(json.dumps(block, indent=2))
+        key = info.get("key", "servers")
+        if "path" in info and info["path"].suffix == ".toml":
+            self.preview_edit.setPlainText(toml_edit.block(key, "qgis", entry))
+        else:
+            self.preview_edit.setPlainText(json.dumps({key: {"qgis": entry}}, indent=2))
         if info.get("print_only"):
             self.preview_label.setText("Add this to .vscode/mcp.json in your project:")
         else:
@@ -889,12 +985,10 @@ class MCPConfiguratorDialog(QDialog):
             if not plain:
                 raise ValueError(f"{path.name} has comments, which writing it would delete")
 
-            section = config_section(data, key)
-            env_key = self._env_key(client)
-            section["qgis"] = merged_entry(section.get("qgis"), entry, self._port(), env_key)
-            data[key] = section
-
-            write_json_atomic(path, data)
+            old = config_section(data, key).get("qgis")
+            save_entry(
+                path, data, key, merged_entry(old, entry, self._port(), self._env_key(client))
+            )
 
             self.refresh_status()
             QgsMessageLog.logMessage(f"Configured {client} at {path}", "MCP", MSG_INFO)

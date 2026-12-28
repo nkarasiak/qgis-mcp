@@ -53,6 +53,8 @@ Scope reference:
 codex mcp add qgis -- uvx --from https://github.com/nkarasiak/qgis-mcp/archive/refs/heads/main.zip qgis-mcp-server
 ```
 
+This replaces a `qgis` entry you already have, including its `env`. The configurator's **Apply Config** keeps it.
+
 Or edit `~/.codex/config.toml` directly:
 
 ```toml

@@ -4,6 +4,7 @@ import json
 import os
 import stat
 import sys
+from pathlib import Path
 
 import pytest
 
@@ -42,13 +43,14 @@ def test_the_temp_file_is_private_while_it_holds_the_config(configurator, tmp_pa
     stale.write_text("left over")
     stale.chmod(0o644)
     modes = []
-    real_dump = configurator.json.dump
+    real_copymode = configurator.shutil.copymode
 
-    def dump(data, f, **kwargs):
-        modes.append(stat.S_IMODE(os.fstat(f.fileno()).st_mode))
-        return real_dump(data, f, **kwargs)
+    def copymode(src, dst):
+        assert "API_KEY" in Path(dst).read_text()
+        modes.append(stat.S_IMODE(os.stat(dst).st_mode))
+        real_copymode(src, dst)
 
-    monkeypatch.setattr(configurator.json, "dump", dump)
+    monkeypatch.setattr(configurator.shutil, "copymode", copymode)
     configurator.write_json_atomic(path, {"env": {"API_KEY": "k"}})
     assert modes == [0o600]
     assert json.loads(path.read_text()) == {"env": {"API_KEY": "k"}}
@@ -180,6 +182,35 @@ def test_the_pinned_release_is_found_in_either_shape(configurator):
     assert configurator.pinned_release({"command": ["uvx", "--from", url]}) == "0.16.2"
     assert configurator.pinned_release({"command": "uvx", "args": None}) is None
     assert configurator.pinned_release(None) is None
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="POSIX modes")
+def test_the_backup_is_private_while_it_is_written(configurator, tmp_path, monkeypatch):
+    path = tmp_path / "mcp.json"
+    path.write_text('{"API_KEY": "k"}')
+    path.chmod(0o600)
+    modes = []
+    real_copy2 = configurator.shutil.copy2
+
+    def copy2(src, dst):
+        modes.append(stat.S_IMODE(os.stat(dst).st_mode))
+        return real_copy2(src, dst)
+
+    monkeypatch.setattr(configurator.shutil, "copy2", copy2)
+    configurator.write_json_atomic(path, {})
+
+    assert modes == [0o600]
+    assert (tmp_path / "mcp.json.qgis-mcp.bak").read_text() == '{"API_KEY": "k"}'
+    assert sorted(p.name for p in tmp_path.iterdir()) == ["mcp.json", "mcp.json.qgis-mcp.bak"]
+
+
+def test_only_our_own_refresh_flag_is_removed(configurator):
+    args = ["--refresh-package", "other", "--from", "x.zip", "qgis-mcp-server"]
+    assert not configurator._qgis_entry_has_refresh({"command": "uvx", "args": args})
+
+    entry = {"command": "uvx", "args": ["--refresh-package", "qgis-mcp", *args]}
+    assert configurator._qgis_entry_has_refresh(entry)
+    assert configurator._remove_refresh_from_entry(entry)["args"] == args
 
 
 def test_a_refresh_check_survives_an_entry_without_args(configurator):
