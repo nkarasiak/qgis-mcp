@@ -20,7 +20,7 @@ about=Socket server plugin that exposes QGIS operations to LLMs through the
     - Non-blocking TCP socket server with length-prefixed framing
     - Toolbar button with port configuration dropdown
 
-version=0.16.4
+version=0.17.0
 author=Nicolas Karasiak
 email=nicart@gmail.com
 tags=mcp,ai,claude,llm,automation,socket,remote
@@ -32,22 +32,10 @@ category=Plugins
 icon=icons/icon.png
 experimental=False
 deprecated=False
-changelog=0.16.4 : With QGIS_MCP_AUTO_CONFIRM=0, prompts show the script or new value (#80), six
-    more tools ask (#81), and nothing runs if the client cannot show the prompt (#82).
-    Autostart waits until QGIS has finished launching (#85). Checkpoint ids are not
-    reused after a restart (#84). Thanks to @Vancir.
-    0.16.3 : Clients are no longer dropped when they connect during another client's long
-    command (#76), or just as several others disconnect.
-    The installer keeps a working CLI entry when replacing it fails, and saves a copy first
-    (#76, #77). Client configs are written with private permissions from the start (#76).
-    0.16.2 : Hardening: credential redaction (get_setting, layer sources, message log), an
-    optional token for the HTTP transport, image-size and client-slot limits, no
-    duplicate writes after a dropped connection, safer checkpoints and installer.
-    0.16.1 : render_map no longer waits out its timeout on a canvas never drawn (#72);
-    commands no longer fail after changing the project when there is no QGIS window (#73);
-    failed save, processing and atlas commands leave nothing behind. Thanks to @mycaule.
-    0.16.0 : Opt-in restricted mode (QGIS_MCP_MODE, ALLOW/DENY, REQUIRE_TOKEN), audit
-    log and read caps (#63). New get_label_diagnostics tool (#69). The token is
-    hidden from env() expressions; Apply Config pins the matching server release.
-    Thanks to @mycaule and @Pongelupe.
+changelog=0.17.0 : New create_cartography_layout tool: a complete map layout in one call.
+    Apply Config works for Codex (#102), keeps the env you added, and the dialog
+    remembers its choices. Unavailable layers no longer block get_layers (#97); misspelled
+    processing parameters (#98) and exports that would replace other files (#99) are
+    refused. raster_calculator takes its grid from the expression (#86).
+    Thanks to @abdelaalimouid, @Ahmad-Akram7, @mvanhorn, @mycaule and @yuki1966.
     Earlier releases: https://github.com/nkarasiak/qgis-mcp/releases

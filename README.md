@@ -451,6 +451,7 @@ Thanks to everyone who has contributed code, fixes and ideas to QGIS MCP:
 - [Bruno Allyf](https://github.com/GeoTractatio) (@GeoTractatio)
 - [@nakamori1024](https://github.com/nakamori1024)
 - [@abdelaalimouid](https://github.com/abdelaalimouid)
+- [Matt Van Horn](https://github.com/mvanhorn) (@mvanhorn)
 - [@Ahmad-Akram7](https://github.com/Ahmad-Akram7)
 
 See the [full list on GitHub](https://github.com/nkarasiak/qgis-mcp/graphs/contributors). Your name belongs here too: see [CONTRIBUTING.md](CONTRIBUTING.md).
