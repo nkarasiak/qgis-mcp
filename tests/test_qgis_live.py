@@ -1911,6 +1911,10 @@ try:
     for k in keys:
         QgsSettings().remove(k)
     dialog = mod.MCPConfiguratorDialog(iface)
+    out["first"] = dialog.client_combo.currentText()
+    QgsSettings().setValue(keys[0], "a client no longer offered")
+    other = mod.MCPConfiguratorDialog(iface)
+    out["unknown"] = other.client_combo.currentText()
     dialog.client_combo.setCurrentText("codex")
     out["enabled"] = dialog.apply_btn.isEnabled()
     out["preview"] = dialog.preview_edit.toPlainText()
@@ -1945,6 +1949,7 @@ def test_configurator_applies_codex_and_remembers_its_choices(client, tmp_path):
     assert result["executed"], result
     out = json.loads(result["stdout"])
 
+    assert out["first"] == out["unknown"] == "claude-code"
     assert out["reopened"] == ["codex", True]
     if not out["file_client"]:
         pytest.skip("this QGIS has Python < 3.11, which cannot read TOML")

@@ -448,8 +448,8 @@ class MCPConfiguratorDialog(QDialog):
             ]
         )
         self.client_combo.setMinimumWidth(180)
-        saved = self.client_combo.findText(self._saved("client", ""))
-        self.client_combo.setCurrentIndex(max(saved, 0))
+        for client in ("claude-code", self._saved("client", "")):
+            self.client_combo.setCurrentText(client)  # an unknown name changes nothing
         self.client_combo.currentTextChanged.connect(self._on_client_selected)
         client_row.addWidget(self.client_combo)
 
