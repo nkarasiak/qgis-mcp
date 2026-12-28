@@ -10,7 +10,6 @@ import os
 import re
 import shlex
 import shutil
-import subprocess
 import sys
 import tempfile
 from pathlib import Path
@@ -387,7 +386,12 @@ def vibe_preview_text(command, args, port=DEFAULT_PORT):
     words += ["--command", value]
     for a in args:
         words += [f"--arg={a}"] if a.startswith("-") else ["--arg", a]
-    line = subprocess.list2cmdline(words) if sys.platform == "win32" else shlex.join(words)
+    if sys.platform == "win32":
+        # Vibe's own quotes are escaped inside the ones cmd and PowerShell see.
+        quoted = (w.replace('"', '\\"') for w in words)
+        line = " ".join(f'"{w}"' if " " in w else w for w in quoted)
+    else:
+        line = shlex.join(words)
     toml_args = ", ".join(json.dumps(a, ensure_ascii=False) for a in args)
     toml = (
         "[[mcp_servers]]\n"
