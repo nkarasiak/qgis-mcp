@@ -8,7 +8,9 @@ import contextlib
 import json
 import os
 import re
+import shlex
 import shutil
+import subprocess
 import sys
 import tempfile
 from pathlib import Path
@@ -366,6 +368,37 @@ def _remove_refresh_from_entry(entry):
         del args[idx]
         del args[idx]
     return entry
+
+
+def vibe_preview_text(command, args, port=DEFAULT_PORT):
+    """The `vibe mcp add` line and the TOML block for Mistral Vibe.
+
+    Mirrors install.py's _vibe_command_text() and _vibe_toml_block(); the plugin
+    cannot import install.py. Vibe splits its `command` string into words, so a
+    path with spaces or quotes is quoted for that, then again for the shell.
+    """
+    if sys.platform == "win32":
+        value = f'"{command}"' if " " in command else command
+    else:
+        value = shlex.quote(command)
+    words = ["vibe", "mcp", "add", "qgis", "--transport", "stdio"]
+    if port != DEFAULT_PORT:
+        words += ["--env", f"QGIS_MCP_PORT={port}"]
+    words += ["--command", value]
+    for a in args:
+        words += [f"--arg={a}"] if a.startswith("-") else ["--arg", a]
+    line = subprocess.list2cmdline(words) if sys.platform == "win32" else shlex.join(words)
+    toml_args = ", ".join(json.dumps(a, ensure_ascii=False) for a in args)
+    toml = (
+        "[[mcp_servers]]\n"
+        'name = "qgis"\n'
+        'transport = "stdio"\n'
+        f"command = {json.dumps(value, ensure_ascii=False)}\n"
+        f"args = [{toml_args}]"
+    )
+    if port != DEFAULT_PORT:
+        toml += f'\nenv = {{ QGIS_MCP_PORT = "{port}" }}'
+    return f"{line}\n\n{toml}"
 
 
 class MCPConfiguratorDialog(QDialog):
@@ -850,43 +883,15 @@ class MCPConfiguratorDialog(QDialog):
             return
 
         if info.get("entry_format") == "vibe_cli":
-            # Mirrors install.py's _vibe_configure(); the plugin cannot import install.py.
-            if remote:
-                command = "uvx"
-                args = ["--from", self._server_url(refresh), "qgis-mcp-server"]
-                if refresh:
-                    args = ["--refresh-package", "qgis-mcp", *args]
-            else:
-                command = self._find_uv() or "uv"
-                args = [
-                    "--directory",
-                    str(self.repo_dir),
-                    "run",
-                    "--no-sync",
-                    "src/qgis_mcp/server.py",
-                ]
-            argv = ["vibe", "mcp", "add", "qgis", "--transport", "stdio"]
-            if port != DEFAULT_PORT:
-                argv += ["--env", f"QGIS_MCP_PORT={port}"]
-            argv += ["--command", command]
-            for a in args:
-                argv += [f"--arg={a}"] if a.startswith("-") else ["--arg", a]
-            cmd = " ".join(f'"{w}"' if " " in w else w for w in argv)
-            toml_args = ", ".join(json.dumps(a, ensure_ascii=False) for a in args)
-            toml = (
-                "[[mcp_servers]]\n"
-                'name = "qgis"\n'
-                'transport = "stdio"\n'
-                f"command = {json.dumps(command, ensure_ascii=False)}\n"
-                f"args = [{toml_args}]"
-            )
-            if port != DEFAULT_PORT:
-                toml += f'\nenv = {{ QGIS_MCP_PORT = "{port}" }}'
+            # The same command and args as a JSON client gets, so a checkout
+            # without uv falls back to its venv's Python here too.
+            entry = self._get_server_entry(client, remote, refresh)
             self.preview_label.setText(
                 "Run this command in your terminal, or add the TOML block to "
-                "~/.vibe/config.toml yourself (Vibe Desktop ships no vibe command):"
+                "~/.vibe/config.toml ($VIBE_HOME/config.toml if set) yourself "
+                "(Vibe Desktop ships no vibe command):"
             )
-            self.preview_edit.setPlainText(f"{cmd}\n\n{toml}")
+            self.preview_edit.setPlainText(vibe_preview_text(entry["command"], entry["args"], port))
             return
 
         # The whole block, as it stands in the file: "qgis" on its own at the top

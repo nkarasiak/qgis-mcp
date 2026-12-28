@@ -4,6 +4,7 @@ import argparse
 import ast
 import json
 import os
+import shlex
 import stat
 import subprocess
 import sys
@@ -619,6 +620,38 @@ def test_configure_vibe_prints_the_manual_steps_without_the_cli(monkeypatch, cap
     assert "vibe mcp add qgis --transport stdio" in out
     assert "[[mcp_servers]]" in out
     assert 'name = "qgis"' in out
+    command, *args = install._cli_server_argv(True)
+    assert f'command = "{command}"' in out
+    assert f"args = {json.dumps(args)}" in out
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="POSIX quoting")
+def test_vibe_quotes_a_path_for_vibe_and_then_for_the_shell():
+    command = "/opt/My Tools/$HOME/uv"
+    args = ["--directory", "/tmp/user$HOME/qgis-mcp"]
+
+    words = shlex.split(install._vibe_command_text(command, args))
+    # One level of quoting is the shell's; Vibe splits what is left.
+    assert shlex.split(words[words.index("--command") + 1]) == [command]
+    assert words[-1] == args[-1]
+    assert "'/tmp/user$HOME/qgis-mcp'" in install._vibe_command_text(command, args)
+
+    block = install._vibe_toml_block(command, args)
+    value = json.loads(block.split("command = ")[1].split("\n")[0])
+    assert shlex.split(value) == [command]
+
+
+def test_unconfigure_vibe_reports_a_failed_removal(monkeypatch, capsys):
+    monkeypatch.setattr(install.shutil, "which", lambda name: "/usr/bin/vibe")
+    monkeypatch.setattr(
+        install.subprocess,
+        "run",
+        lambda argv, **kwargs: subprocess.CompletedProcess(argv, 1, "", "permission denied"),
+    )
+
+    install.unconfigure_client("vibe")
+
+    assert "Failed to remove qgis from Mistral Vibe: permission denied" in capsys.readouterr().out
 
 
 def test_unconfigure_vibe_without_the_cli_points_at_the_toml_file(monkeypatch, capsys):

@@ -21,6 +21,7 @@ import contextlib
 import json
 import os
 import re
+import shlex
 import shutil
 import subprocess
 import sys
@@ -597,6 +598,17 @@ def _cli_server_argv(remote: bool) -> list[str]:
     return [str(_venv_python()), str(REPO_DIR / "src" / "qgis_mcp" / "server.py")]
 
 
+def _vibe_command_value(command: str) -> str:
+    """The executable as Vibe's `command` string takes it.
+
+    Vibe splits that string into words, so a path with spaces or quotes needs
+    quoting of its own. On Windows it keeps backslashes literal.
+    """
+    if sys.platform == "win32":
+        return f'"{command}"' if " " in command else command
+    return shlex.quote(command)
+
+
 def _vibe_add_argv(command: str, args: list[str]) -> list[str]:
     """argv of `vibe mcp add qgis` for a stdio server.
 
@@ -604,16 +616,18 @@ def _vibe_add_argv(command: str, args: list[str]) -> list[str]:
     value that starts with a dash needs the --arg=<value> form so it is not read
     as another flag.
     """
-    argv = ["mcp", "add", "qgis", "--transport", "stdio", "--command", command]
+    argv = ["mcp", "add", "qgis", "--transport", "stdio", "--command", _vibe_command_value(command)]
     for arg in args:
         argv += [f"--arg={arg}"] if arg.startswith("-") else ["--arg", arg]
     return argv
 
 
 def _vibe_command_text(command: str, args: list[str]) -> str:
-    """The `vibe mcp add qgis ...` line to print, values with spaces quoted."""
+    """The `vibe mcp add qgis ...` line to print, quoted for this platform's shell."""
     words = ["vibe", *_vibe_add_argv(command, args)]
-    return " ".join(f'"{w}"' if " " in w else w for w in words)
+    if sys.platform == "win32":
+        return subprocess.list2cmdline(words)
+    return shlex.join(words)
 
 
 def _vibe_toml_block(command: str, args: list[str]) -> str:
@@ -623,7 +637,7 @@ def _vibe_toml_block(command: str, args: list[str]) -> str:
         "[[mcp_servers]]\n"
         'name = "qgis"\n'
         'transport = "stdio"\n'
-        f"command = {json.dumps(command, ensure_ascii=False)}\n"
+        f"command = {json.dumps(_vibe_command_value(command), ensure_ascii=False)}\n"
         f"args = [{args_toml}]"
     )
 
@@ -736,10 +750,11 @@ def unconfigure_client(client_name: str) -> None:
             if result.returncode == 0:
                 print("  Removed qgis from Mistral Vibe.")
             else:
-                print(f"  Not configured in Mistral Vibe: {result.stderr.strip()}")
+                print(f"  Failed to remove qgis from Mistral Vibe: {result.stderr.strip()}")
         else:
             print("  'vibe' CLI not found in PATH - remove the [[mcp_servers]] block named")
-            print("  'qgis' from ~/.vibe/config.toml yourself, or run `vibe mcp remove qgis`.")
+            print("  'qgis' from ~/.vibe/config.toml ($VIBE_HOME/config.toml if set) yourself,")
+            print("  or run `vibe mcp remove qgis`.")
         return
 
     if info.get("print_only"):
