@@ -78,7 +78,7 @@ def write_text_atomic(path, text, newline=None):
 
 
 def _copy_private(path, copy):
-    """Copy *path*, never readable by others, and never over an existing *copy*.
+    """Copy *path*, never readable by others, half written or over an existing *copy*.
 
     Another program may be making its first write at the same time. The first
     copy published holds the original, so it has to be the one that stays.
@@ -87,18 +87,11 @@ def _copy_private(path, copy):
     os.close(fd)
     try:
         shutil.copy2(path, tmp)
-        with contextlib.suppress(FileExistsError):
-            try:
-                os.link(tmp, copy)
-            except FileExistsError:
-                raise
-            except OSError:  # a filesystem without hard links, such as exFAT
-                os.close(os.open(copy, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600))
-                try:
-                    shutil.copy2(tmp, copy)
-                except BaseException:
-                    os.remove(copy)
-                    raise
+        try:
+            os.link(tmp, copy)
+        except OSError:  # it exists, or a filesystem without hard links, such as exFAT
+            if not copy.exists():
+                os.replace(tmp, copy)
     finally:
         with contextlib.suppress(OSError):
             os.remove(tmp)
