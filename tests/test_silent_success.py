@@ -278,6 +278,7 @@ def test_execute_sql_failure_names_the_missing_table(server, plugin_handlers, ve
     vlayer = _layer_with_errors("", "Referenced table missingtable in query not found!")
     vlayer.isValid.return_value = False
     monkeypatch.setattr(plugin_handlers.features, "QgsVectorLayer", lambda *a: vlayer)
+    monkeypatch.setattr(server, "_check_virtual_layer", MagicMock())  # the definition is mocked
 
     with pytest.raises(plugin_handlers.base.CommandError, match="missingtable in query not found"):
         server.execute_sql("SELECT * FROM missingtable", layers=["lid"])
@@ -586,3 +587,44 @@ def test_execute_sql_does_not_let_availability_pick_between_two_names(
 
     with pytest.raises(CommandError, match="named 'roads'"):
         server.execute_sql("SELECT * FROM roads")
+
+
+def _virtual_definition(query, *sources):
+    definition = MagicMock()
+    definition.query.return_value = query
+    definition.sourceLayers.return_value = [
+        MagicMock(**{"name.return_value": name, "provider.return_value": provider})
+        for name, provider in sources
+    ]
+    return definition
+
+
+def test_a_virtual_layer_runs_one_query_only(server, project, CommandError):
+    project.mapLayers.return_value = {}
+    server._check_virtual_layer(_virtual_definition("SELECT 1;", ("roads", "ogr")))
+    with pytest.raises(CommandError, match="single SELECT"):
+        server._check_virtual_layer(_virtual_definition("SELECT 1; DROP TABLE t"))
+
+
+def test_a_layer_name_cannot_end_the_quoted_table_name(server, project, CommandError):
+    """QGIS pastes the name between double quotes without escaping it."""
+    project.mapLayers.return_value = {}
+    with pytest.raises(CommandError, match="Rename it first"):
+        server._check_virtual_layer(
+            _virtual_definition("SELECT 1", ('a"; DROP TABLE t; --', "ogr"))
+        )
+
+    layer = MagicMock(**{"name.return_value": 'a"b', "id.return_value": "x"})
+    project.mapLayers.return_value = {"x": layer}
+    with pytest.raises(CommandError, match="rename that layer"):
+        server._check_virtual_layer(_virtual_definition('SELECT * FROM "a""b"'))
+
+
+def test_a_nested_virtual_layer_is_checked_too(server, project, monkeypatch):
+    project.mapLayers.return_value = {}
+    check = MagicMock()
+    monkeypatch.setattr(server, "_check_virtual_uri", check)
+    monkeypatch.setattr(type(server), "_check_virtual_uri", check)
+    definition = _virtual_definition("SELECT 1", ("inner", "virtual"))
+    server._check_virtual_layer(definition)
+    check.assert_called_once_with(definition.sourceLayers.return_value[0].source.return_value)

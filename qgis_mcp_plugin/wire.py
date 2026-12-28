@@ -10,6 +10,7 @@ from __future__ import annotations
 import errno
 import json
 import os
+import re
 import struct
 import time
 
@@ -365,6 +366,34 @@ def code_running_setting(key):
 
 # Errnos meaning "socket buffer full, try again later" rather than a real error.
 _WOULD_BLOCK = frozenset({errno.EAGAIN, errno.EWOULDBLOCK})
+
+
+# SQLite's own tokens that can hold a ";" or a quote without ending anything.
+_SQL_COMMENT = r"--[^\n]*|/\*.*?(?:\*/|\Z)"
+_SQL_QUOTED = r"'[^']*(?:''[^']*)*'|\"[^\"]*(?:\"\"[^\"]*)*\"|`[^`]*(?:``[^`]*)*`|\[[^\]]*\]"
+_SQL_TOKEN = re.compile(f"(?P<comment>{_SQL_COMMENT})|(?P<quoted>{_SQL_QUOTED})|.", re.DOTALL)
+
+
+def sql_refusal(query, unsafe_names=False):
+    """Why *query* cannot be a virtual layer's query, None when it can.
+
+    QGIS pastes it into a script SQLite runs statement by statement, so whatever
+    follows a ";" would run as well. With *unsafe_names* (some layer has a double
+    quote in its name), a query quoting one is refused too: QGIS looks an
+    undeclared table up by name and pastes that name in unescaped.
+    """
+    ended = False
+    for token in _SQL_TOKEN.finditer(query):
+        text = token.group()
+        if token.lastgroup == "comment" or text.isspace():
+            continue
+        if text == ";":
+            ended = True
+        elif ended:
+            return "The query must be a single SELECT statement"
+        elif unsafe_names and token.lastgroup == "quoted" and '"' in text[1:-1]:
+            return "The query quotes a name with a double quote in it: rename that layer first"
+    return None
 
 
 class OutboundOverflow(Exception):

@@ -124,7 +124,8 @@ def test_delete_features_reports_what_actually_went_away(server, layer):
     assert result == {"requested": 3, "deleted": 2, "buffered": False}
 
 
-def test_execute_sql_caps_rows_and_says_so(server, features, layer):
+def test_execute_sql_caps_rows_and_says_so(server, features, layer, monkeypatch):
+    monkeypatch.setattr(server, "_check_virtual_layer", MagicMock())  # the definition is mocked
     vlayer = features.QgsVectorLayer.return_value
     vlayer.fields.return_value = [MagicMock(**{"name.return_value": "n"})]
     vlayer.getFeatures.return_value = [Row("x") for _ in range(5)]

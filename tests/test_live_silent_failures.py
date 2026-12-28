@@ -4,9 +4,12 @@ Each of these answered "ok" (or crashed QGIS 3) while the result was something
 else: lost edits, an emptied table, a file with the wrong content.
 """
 
+import contextlib
 import os
+import sqlite3
 import sys
 import uuid
+from urllib.parse import quote
 
 import pytest
 
@@ -472,3 +475,47 @@ def test_an_unavailable_layer_never_asks_for_a_password(qgis, points, unavailabl
     assert {"layer_id": lid, "reason": "data source unavailable"} in identified["skipped_layers"]
 
     assert prompts() == "0"
+
+
+@pytest.fixture
+def other_db(tmp_path):
+    """A SQLite file no layer uses, and SQL that would change it."""
+    path = str(tmp_path / "other.db")
+    with contextlib.closing(sqlite3.connect(path)) as db:
+        db.execute("CREATE TABLE t (n INTEGER)")
+        db.execute("INSERT INTO t VALUES (3)")
+        db.commit()
+    yield f"ATTACH DATABASE '{path}' AS z; UPDATE z.t SET n = 99"
+    with contextlib.closing(sqlite3.connect(path)) as db:
+        assert db.execute("SELECT n FROM t").fetchone() == (3,)
+
+
+def test_a_virtual_layer_query_is_one_statement(qgis, points, other_db):
+    query = "SELECT n FROM points; " + other_db
+    for as_layer in (False, True):
+        message = qgis.refused("execute_sql", query=query, layers=[points], as_layer=as_layer)
+        assert "single SELECT" in message
+
+    uri = "?query=" + quote(query)
+    nested = (
+        "?layer=virtual:" + quote(uri, safe="") + ":inner:&query=" + quote("SELECT * FROM inner")
+    )
+    for path in (uri, nested):
+        for command in ("add_vector_layer", "add_raster_layer"):
+            message = qgis.refused(command, path=path, provider="virtual")
+            assert "single SELECT" in message
+
+    rows = qgis("execute_sql", query="SELECT ';' AS s, n FROM points; -- end", layers=[points])
+    assert rows["count"] == 5
+    uri = "?query=" + quote("SELECT 1 AS a")
+    assert qgis("add_vector_layer", path=uri, provider="virtual", name="one")["feature_count"] == 1
+
+
+def test_a_layer_name_is_not_run_as_sql(qgis, points, other_db):
+    name = f'x"; {other_db}; --'
+    odd = qgis("create_memory_layer", name=name, geometry_type="Point", fields=FIELDS)["id"]
+    message = qgis.refused("execute_sql", query="SELECT 1 AS a", layers=[odd])
+    assert "Rename it first" in message
+    for table in ('"' + name.replace('"', '""') + '"', f"[{name}]"):
+        message = qgis.refused("execute_sql", query=f"SELECT * FROM {table}", layers=[points])
+        assert "rename that layer" in message

@@ -457,3 +457,55 @@ def test_ordinary_setting_keys_are_not_secret(key):
 )
 def test_code_running_settings_are_recognized(key, expected):
     assert wire.code_running_setting(key) is expected
+
+
+@pytest.mark.parametrize(
+    "query",
+    [
+        "SELECT 1",
+        "SELECT 1;",
+        "SELECT 1 ; -- done; really\n ;",
+        "SELECT ';' AS a, 'it''s; ok'",
+        'SELECT "a;b", `c;d`, [e;f] FROM t',
+        "SELECT 1 /* ; */ AS a",
+        "SELECT 1 /* never closed ; ",
+        "SELECT 1; /* never closed ; x",
+        "",
+    ],
+)
+def test_one_statement_is_accepted(query):
+    assert wire.sql_refusal(query) is None
+
+
+@pytest.mark.parametrize(
+    "query",
+    [
+        "SELECT 1; SELECT 2",
+        "SELECT 1;SELECT 2",
+        "SELECT ''; DROP TABLE t; --'",
+        "SELECT 'a''b'; DROP TABLE t",
+        'SELECT "a""b"; DROP TABLE t',
+        "SELECT [a]; DROP TABLE t",
+        "SELECT 1 -- '\n; DROP TABLE t",
+        "SELECT 1 /* ' */; DROP TABLE t",
+        "SELECT 1 /*/ ' */; DROP TABLE t",
+        "SELECT 'unclosed; DROP TABLE t",
+        "; DROP TABLE t",
+    ],
+)
+def test_a_second_statement_is_refused(query):
+    assert "single SELECT" in wire.sql_refusal(query)
+
+
+def test_a_double_quote_in_a_name_is_refused_only_when_a_layer_has_one():
+    for query in ('SELECT * FROM "a""b"', 'SELECT * FROM [a"b]', "SELECT * FROM 'a\"b'"):
+        assert wire.sql_refusal(query) is None
+        assert "rename that layer" in wire.sql_refusal(query, unsafe_names=True)
+    assert wire.sql_refusal('SELECT "a" FROM "b"', unsafe_names=True) is None
+
+
+def test_a_long_query_is_checked_in_linear_time():
+    started = time.monotonic()
+    wire.sql_refusal("SELECT '" + "''" * 100_000)
+    wire.sql_refusal("SELECT " + "'a'," * 100_000 + "1")
+    assert time.monotonic() - started < 5
