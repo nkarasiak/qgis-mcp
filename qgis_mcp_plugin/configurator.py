@@ -78,16 +78,30 @@ def write_text_atomic(path, text, newline=None):
 
 
 def _copy_private(path, copy):
-    """Copy *path*, never readable by others or half written under the new name."""
+    """Copy *path*, never readable by others, and never over an existing *copy*.
+
+    Another program may be making its first write at the same time. The first
+    copy published holds the original, so it has to be the one that stays.
+    """
     fd, tmp = tempfile.mkstemp(dir=str(copy.parent), prefix=copy.name + ".", suffix=".tmp")
     os.close(fd)
     try:
         shutil.copy2(path, tmp)
-        os.replace(tmp, copy)
-    except BaseException:
+        with contextlib.suppress(FileExistsError):
+            try:
+                os.link(tmp, copy)
+            except FileExistsError:
+                raise
+            except OSError:  # a filesystem without hard links, such as exFAT
+                os.close(os.open(copy, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600))
+                try:
+                    shutil.copy2(tmp, copy)
+                except BaseException:
+                    os.remove(copy)
+                    raise
+    finally:
         with contextlib.suppress(OSError):
             os.remove(tmp)
-        raise
 
 
 def write_json_atomic(path, data):

@@ -103,11 +103,13 @@ def with_entry(text, key, name, entry):
 
     old = data.get(key, {}).get(name)
     if old is None:
-        while lines and not lines[-1].strip():
-            lines.pop()
-        if lines and not lines[-1].endswith(eol):
+        new = block(key, name, entry).split("\n")
+        if lines[-1]:  # the last line has no line end yet
             lines[-1] += eol
-        new = ([""] if lines else []) + block(key, name, entry).split("\n")
+        else:
+            lines.pop()
+        if lines and lines[-1].strip():
+            new.insert(0, "")
         lines += [*(line + eol for line in new), ""]
     elif isinstance(old, dict) and _table(lines, key, name):
         for k in [*(k for k in old if k not in entry), *entry]:
