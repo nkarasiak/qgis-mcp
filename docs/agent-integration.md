@@ -106,7 +106,8 @@ existing file and leaving a `.bak` beside it).
 | opencode | `opencode` | `~/.config/opencode/config.json` | `mcp` (`{"type": "local", "command": [...]}`) |
 
 Claude Code (`claude-code`) and Codex CLI (`codex`) are configured through their own
-`mcp add` subcommands instead of a config file; Hermes needs manual steps (below).
+`mcp add` subcommands instead of a config file (the plugin's configurator edits Codex's `~/.codex/config.toml`
+itself); Hermes needs manual steps (below).
 
 Notes:
 

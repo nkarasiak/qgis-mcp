@@ -4,6 +4,7 @@ import json
 import os
 import stat
 import sys
+from pathlib import Path
 
 import pytest
 
@@ -42,13 +43,14 @@ def test_the_temp_file_is_private_while_it_holds_the_config(configurator, tmp_pa
     stale.write_text("left over")
     stale.chmod(0o644)
     modes = []
-    real_dump = configurator.json.dump
+    real_copymode = configurator.shutil.copymode
 
-    def dump(data, f, **kwargs):
-        modes.append(stat.S_IMODE(os.fstat(f.fileno()).st_mode))
-        return real_dump(data, f, **kwargs)
+    def copymode(src, dst):
+        assert "API_KEY" in Path(dst).read_text()
+        modes.append(stat.S_IMODE(os.stat(dst).st_mode))
+        real_copymode(src, dst)
 
-    monkeypatch.setattr(configurator.json, "dump", dump)
+    monkeypatch.setattr(configurator.shutil, "copymode", copymode)
     configurator.write_json_atomic(path, {"env": {"API_KEY": "k"}})
     assert modes == [0o600]
     assert json.loads(path.read_text()) == {"env": {"API_KEY": "k"}}
