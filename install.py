@@ -3,7 +3,7 @@
 
 Symlinks the QGIS plugin and configures MCP clients (Claude Desktop,
 Cursor, VS Code Copilot, Windsurf, Zed, Claude Code, Codex CLI, opencode,
-Kimi Code CLI, Gemini CLI, Qwen Code, GitHub Copilot CLI, LM Studio,
+Kimi Code CLI, Google Antigravity, Gemini CLI, Qwen Code, GitHub Copilot CLI, LM Studio,
 Mistral Vibe).
 
 Usage:
@@ -113,6 +113,7 @@ def _client_registry() -> dict[str, ClientInfo]:
 
     # Clients sharing Claude Desktop's mcpServers + command/args schema.
     kimi_cfg = Path(os.environ.get("KIMI_CODE_HOME", home / ".kimi-code")) / "mcp.json"
+    antigravity_cfg = home / ".gemini" / "config" / "mcp_config.json"
     gemini_cfg = home / ".gemini" / "settings.json"
     qwen_cfg = home / ".qwen" / "settings.json"
     copilot_cfg = Path(os.environ.get("COPILOT_HOME", home / ".copilot")) / "mcp-config.json"
@@ -151,6 +152,7 @@ def _client_registry() -> dict[str, ClientInfo]:
             else {}
         ),
         "kimi": {"path": kimi_cfg, "key": "mcpServers"},
+        "antigravity": {"path": antigravity_cfg, "key": "mcpServers"},
         "gemini": {"path": gemini_cfg, "key": "mcpServers"},
         "qwen": {"path": qwen_cfg, "key": "mcpServers"},
         "copilot-cli": {"path": copilot_cfg, "key": "mcpServers"},
@@ -803,6 +805,7 @@ ALL_CLIENTS = [
     "opencode",
     *(["hermes"] if sys.platform == "win32" else []),
     "kimi",
+    "antigravity",
     "gemini",
     "qwen",
     "copilot-cli",

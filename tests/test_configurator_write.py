@@ -185,7 +185,10 @@ def test_the_pinned_release_is_found_in_either_shape(configurator):
 
 
 @pytest.mark.skipif(sys.platform == "win32", reason="POSIX modes")
-def test_the_backup_is_private_while_it_is_written(configurator, tmp_path, monkeypatch):
+@pytest.mark.parametrize("hard_links", [True, False])
+def test_the_backup_is_private_and_whole_under_its_name(
+    configurator, tmp_path, monkeypatch, hard_links
+):
     path = tmp_path / "mcp.json"
     path.write_text('{"API_KEY": "k"}')
     path.chmod(0o600)
@@ -193,8 +196,15 @@ def test_the_backup_is_private_while_it_is_written(configurator, tmp_path, monke
     real_copy2 = configurator.shutil.copy2
 
     def copy2(src, dst):
+        assert not str(dst).endswith(".bak"), "a copy cut short would pass for the backup"
         modes.append(stat.S_IMODE(os.stat(dst).st_mode))
         return real_copy2(src, dst)
+
+    def no_link(src, dst):
+        raise OSError("not supported")
+
+    if not hard_links:
+        monkeypatch.setattr(configurator.os, "link", no_link)
 
     monkeypatch.setattr(configurator.shutil, "copy2", copy2)
     configurator.write_json_atomic(path, {})
@@ -202,6 +212,34 @@ def test_the_backup_is_private_while_it_is_written(configurator, tmp_path, monke
     assert modes == [0o600]
     assert (tmp_path / "mcp.json.qgis-mcp.bak").read_text() == '{"API_KEY": "k"}'
     assert sorted(p.name for p in tmp_path.iterdir()) == ["mcp.json", "mcp.json.qgis-mcp.bak"]
+
+
+@pytest.mark.parametrize("hard_links", [True, False])
+@pytest.mark.parametrize("raced", [True, False])
+def test_the_first_backup_stays(configurator, tmp_path, monkeypatch, hard_links, raced):
+    """Another program made its own backup and write just after we saw there was none."""
+    path = tmp_path / "mcp.json"
+    backup = tmp_path / "mcp.json.qgis-mcp.bak"
+    path.write_text('{"a": "original"}')
+    real_copy2 = configurator.shutil.copy2
+
+    def copy2(src, dst):
+        if raced and not backup.exists():
+            backup.write_text('{"a": "original"}')
+            path.write_text('{"a": "theirs"}')
+        return real_copy2(src, dst)
+
+    def no_link(src, dst):
+        raise OSError("not supported")
+
+    monkeypatch.setattr(configurator.shutil, "copy2", copy2)
+    if not hard_links:
+        monkeypatch.setattr(configurator.os, "link", no_link)
+    configurator.write_json_atomic(path, {"a": "ours"})
+
+    assert json.loads(backup.read_text()) == {"a": "original"}
+    assert json.loads(path.read_text()) == {"a": "ours"}
+    assert len(list(tmp_path.iterdir())) == 2
 
 
 def test_only_our_own_refresh_flag_is_removed(configurator):

@@ -99,6 +99,7 @@ existing file and leaving a `.bak` beside it).
 | Windsurf | `windsurf` | `~/.codeium/windsurf/mcp_config.json` | `mcpServers` |
 | Zed | `zed` | `~/.config/zed/settings.json` (Windows: `%APPDATA%\Zed\settings.json`) | `context_servers` |
 | Kimi Code CLI | `kimi` | `~/.kimi-code/mcp.json` (or `$KIMI_CODE_HOME/mcp.json`) | `mcpServers` |
+| Google Antigravity | `antigravity` | `~/.gemini/config/mcp_config.json` | `mcpServers` |
 | Gemini CLI | `gemini` | `~/.gemini/settings.json` | `mcpServers` |
 | Qwen Code | `qwen` | `~/.qwen/settings.json` | `mcpServers` |
 | GitHub Copilot CLI | `copilot-cli` | `~/.copilot/mcp-config.json` (or `$COPILOT_HOME/mcp-config.json`) | `mcpServers` |
@@ -117,6 +118,10 @@ Notes:
 
 - Kimi also reads a project-level `.kimi-code/mcp.json` from the working directory, which
   overrides the user-level file.
+- Google Antigravity shares `~/.gemini/config/mcp_config.json` across the desktop app, IDE
+  extensions, and `agy` CLI. The `gemini` target (`~/.gemini/settings.json`) is kept for
+  existing, Enterprise, and API-key Gemini CLI setups after consumer/individual tiers
+  transitioned to Antigravity on June 18, 2026.
 - Gemini CLI and Qwen Code keep unrelated user settings in the same `settings.json`; the
   installer merges rather than overwrites.
 - Gemini CLI / Qwen Code also ship `gemini mcp add` / `qwen mcp add` - writing the JSON works

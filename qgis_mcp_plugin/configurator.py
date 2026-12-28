@@ -78,16 +78,23 @@ def write_text_atomic(path, text, newline=None):
 
 
 def _copy_private(path, copy):
-    """Copy *path*, never readable by others or half written under the new name."""
+    """Copy *path*, never readable by others, half written or over an existing *copy*.
+
+    Another program may be making its first write at the same time. The first
+    copy published holds the original, so it has to be the one that stays.
+    """
     fd, tmp = tempfile.mkstemp(dir=str(copy.parent), prefix=copy.name + ".", suffix=".tmp")
     os.close(fd)
     try:
         shutil.copy2(path, tmp)
-        os.replace(tmp, copy)
-    except BaseException:
+        try:
+            os.link(tmp, copy)
+        except OSError:  # it exists, or a filesystem without hard links, such as exFAT
+            if not copy.exists():
+                os.replace(tmp, copy)
+    finally:
         with contextlib.suppress(OSError):
             os.remove(tmp)
-        raise
 
 
 def write_json_atomic(path, data):
@@ -285,6 +292,7 @@ def _client_config_registry(repo_dir):
 
     # Clients sharing Claude Desktop's mcpServers + command/args schema.
     kimi_cfg = Path(os.environ.get("KIMI_CODE_HOME", home / ".kimi-code")) / "mcp.json"
+    antigravity_cfg = home / ".gemini" / "config" / "mcp_config.json"
     gemini_cfg = home / ".gemini" / "settings.json"
     qwen_cfg = home / ".qwen" / "settings.json"
     copilot_cfg = Path(os.environ.get("COPILOT_HOME", home / ".copilot")) / "mcp-config.json"
@@ -301,6 +309,7 @@ def _client_config_registry(repo_dir):
         "codex": codex,
         "hermes": {"print_only": True, "entry_format": "hermes", "hermes_cfg": hermes_cfg},
         "kimi": {"path": kimi_cfg, "key": "mcpServers"},
+        "antigravity": {"path": antigravity_cfg, "key": "mcpServers"},
         "gemini": {"path": gemini_cfg, "key": "mcpServers"},
         "qwen": {"path": qwen_cfg, "key": "mcpServers"},
         "copilot-cli": {"path": copilot_cfg, "key": "mcpServers"},
@@ -430,6 +439,7 @@ class MCPConfiguratorDialog(QDialog):
         self.client_combo = QComboBox()
         self.client_combo.addItems(
             [
+                "antigravity",
                 "claude-code",
                 "claude-desktop",
                 "codex",
@@ -448,8 +458,8 @@ class MCPConfiguratorDialog(QDialog):
             ]
         )
         self.client_combo.setMinimumWidth(180)
-        saved = self.client_combo.findText(self._saved("client", ""))
-        self.client_combo.setCurrentIndex(max(saved, 0))
+        for client in ("claude-code", self._saved("client", "")):
+            self.client_combo.setCurrentText(client)  # an unknown name changes nothing
         self.client_combo.currentTextChanged.connect(self._on_client_selected)
         client_row.addWidget(self.client_combo)
 
