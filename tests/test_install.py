@@ -556,3 +556,53 @@ def test_write_json_never_leaves_the_config_readable_by_others(tmp_path, monkeyp
     assert json.loads(path.read_text()) == {"env": {"API_KEY": "k"}}
     # Another writer's staging file at the old fixed name is not touched.
     assert stale.read_text() == "left over"
+
+
+def test_antigravity_config_uses_shared_mcp_config_path():
+    registry = install._client_registry()
+    home = install._home()
+    assert "antigravity" in install.ALL_CLIENTS
+    assert registry["antigravity"] == {
+        "path": home / ".gemini" / "config" / "mcp_config.json",
+        "key": "mcpServers",
+    }
+    assert registry["gemini"] == {
+        "path": home / ".gemini" / "settings.json",
+        "key": "mcpServers",
+    }
+
+
+def test_configurator_registers_antigravity_with_shared_path():
+    src = CONFIGURATOR.read_text(encoding="utf-8")
+    assert 'antigravity_cfg = home / ".gemini" / "config" / "mcp_config.json"' in src
+    assert '"antigravity": {"path": antigravity_cfg, "key": "mcpServers"}' in src
+
+
+def test_configure_antigravity_merges_existing_servers_and_preserves_env(tmp_path, monkeypatch):
+    path = tmp_path / ".gemini" / "config" / "mcp_config.json"
+    path.parent.mkdir(parents=True)
+    path.write_text(
+        json.dumps(
+            {
+                "mcpServers": {
+                    "keepme": {"url": "https://example.com/mcp"},
+                    "qgis": {"command": "uvx", "args": [], "env": {"QGIS_MCP_TOKEN": "s"}},
+                }
+            }
+        ),
+        encoding="utf-8",
+    )
+    monkeypatch.setattr(
+        install,
+        "_client_registry",
+        lambda: {"antigravity": {"path": path, "key": "mcpServers"}},
+    )
+
+    install.configure_client("antigravity", remote=True)
+
+    config = json.loads(path.read_text(encoding="utf-8"))
+    assert config["mcpServers"]["keepme"] == {"url": "https://example.com/mcp"}
+    assert config["mcpServers"]["qgis"] == {
+        **install._remote_entry(),
+        "env": {"QGIS_MCP_TOKEN": "s"},
+    }

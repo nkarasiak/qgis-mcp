@@ -233,6 +233,7 @@ def _client_config_registry(repo_dir):
 
     # Clients sharing Claude Desktop's mcpServers + command/args schema.
     kimi_cfg = Path(os.environ.get("KIMI_CODE_HOME", home / ".kimi-code")) / "mcp.json"
+    antigravity_cfg = home / ".gemini" / "config" / "mcp_config.json"
     gemini_cfg = home / ".gemini" / "settings.json"
     qwen_cfg = home / ".qwen" / "settings.json"
     copilot_cfg = Path(os.environ.get("COPILOT_HOME", home / ".copilot")) / "mcp-config.json"
@@ -250,6 +251,7 @@ def _client_config_registry(repo_dir):
         "codex": {"print_only": True, "entry_format": "claude_cli", "cli": "codex"},
         "hermes": {"print_only": True, "entry_format": "hermes", "hermes_cfg": hermes_cfg},
         "kimi": {"path": kimi_cfg, "key": "mcpServers"},
+        "antigravity": {"path": antigravity_cfg, "key": "mcpServers"},
         "gemini": {"path": gemini_cfg, "key": "mcpServers"},
         "qwen": {"path": qwen_cfg, "key": "mcpServers"},
         "copilot-cli": {"path": copilot_cfg, "key": "mcpServers"},
@@ -364,6 +366,7 @@ class MCPConfiguratorDialog(QDialog):
         self.client_combo = QComboBox()
         self.client_combo.addItems(
             [
+                "antigravity",
                 "claude-code",
                 "claude-desktop",
                 "codex",
