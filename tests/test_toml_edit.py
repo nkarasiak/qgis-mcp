@@ -70,7 +70,7 @@ def test_a_first_entry_is_added_at_the_end(toml_edit, text):
 
     result = toml_edit.with_entry(text, "mcp_servers", "qgis", entry)
 
-    assert result.startswith(text.rstrip())
+    assert result.startswith(text)
     assert result.endswith("\n")
     assert ("\r\n" in result) is ("\r\n" in text)
     assert tomllib.loads(result) == {
@@ -133,6 +133,14 @@ def test_other_lines_keep_their_own_line_ends(toml_edit, entry):
     assert result.startswith("# unix\na = 1\n")
     assert "[z]\r\nb = 2\nc = 3" in result
     assert 'command = "uvx"\r\n' in result
+
+
+@pytest.mark.parametrize("text", ["[z]\r\nb = 2\n", "a = 1\nb = 2\r\n", "[z]\r\nb = 2\n\r\n\n"])
+def test_an_added_entry_changes_no_line_end(toml_edit, text):
+    result = toml_edit.with_entry(text, "mcp_servers", "qgis", dict(NEW))
+
+    assert result.startswith(text)
+    assert tomllib.loads(result)["mcp_servers"]["qgis"] == NEW
 
 
 def test_a_file_changed_since_it_was_read_is_not_overwritten(configurator, tmp_path):
