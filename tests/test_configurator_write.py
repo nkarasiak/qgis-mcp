@@ -282,3 +282,19 @@ def test_apply_repairs_an_env_that_is_not_an_object(configurator):
     merged = configurator.merged_entry({"command": "x", "env": True}, {"command": "uvx"})
 
     assert merged == {"command": "uvx"}
+
+
+@pytest.mark.parametrize("port", [9876, 9999])
+def test_the_vibe_preview_matches_the_installer(configurator, port):
+    import install
+
+    command, args = "/opt/My Tools/uv", ["--directory", "/tmp/a b", "run"]
+    line, block = configurator.vibe_preview_text(command, args, port).split("\n\n")
+    if port == 9876:
+        assert line == install._vibe_command_text(command, args)
+        assert block == install._vibe_toml_block(command, args)
+    else:
+        assert "--env QGIS_MCP_PORT=9999" in line
+        assert block == install._vibe_toml_block(command, args) + (
+            '\nenv = { QGIS_MCP_PORT = "9999" }'
+        )

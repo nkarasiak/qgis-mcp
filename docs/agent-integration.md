@@ -108,7 +108,11 @@ existing file and leaving a `.bak` beside it).
 
 Claude Code (`claude-code`) and Codex CLI (`codex`) are configured through their own
 `mcp add` subcommands instead of a config file (the plugin's configurator edits Codex's `~/.codex/config.toml`
-itself); Hermes needs manual steps (below).
+itself); Hermes needs manual steps (below). Mistral Vibe (`vibe`) is configured through
+`vibe mcp add qgis --transport stdio --command <cmd> --arg <arg>...`, which writes
+`~/.vibe/config.toml` (`$VIBE_HOME/config.toml` when `VIBE_HOME` is set); without the
+`vibe` CLI on PATH (Vibe Desktop), add the `[[mcp_servers]]` block to that file yourself,
+as the README's Mistral Vibe section shows.
 
 Notes:
 
@@ -122,6 +126,9 @@ Notes:
   installer merges rather than overwrites.
 - Gemini CLI / Qwen Code also ship `gemini mcp add` / `qwen mcp add` - writing the JSON works
   even when those binaries are not on `PATH`.
+- Mistral Vibe keeps its servers as `[[mcp_servers]]` array entries (TOML, each with a
+  `name`) in `~/.vibe/config.toml`, not JSON; a project-local `.vibe/config.toml` in a
+  trusted folder works too, and a new session picks the change up.
 
 ---
 

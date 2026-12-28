@@ -8,6 +8,7 @@ import contextlib
 import json
 import os
 import re
+import shlex
 import shutil
 import sys
 import tempfile
@@ -314,6 +315,15 @@ def _client_config_registry(repo_dir):
         "qwen": {"path": qwen_cfg, "key": "mcpServers"},
         "copilot-cli": {"path": copilot_cfg, "key": "mcpServers"},
         "lmstudio": {"path": lmstudio_cfg, "key": "mcpServers"},
+        # Mistral Vibe: `vibe mcp add` writes ~/.vibe/config.toml; the dialog prints the
+        # command and the TOML block, since Vibe Desktop ships no `vibe` command.
+        # (The plugin cannot import install.py, so the command building is duplicated.)
+        "vibe": {
+            "print_only": True,
+            "entry_format": "vibe_cli",
+            "cli": "vibe",
+            "hint": "Run the command below or paste the TOML block, then start a new Vibe session.",
+        },
     }
 
 
@@ -357,6 +367,42 @@ def _remove_refresh_from_entry(entry):
         del args[idx]
         del args[idx]
     return entry
+
+
+def vibe_preview_text(command, args, port=DEFAULT_PORT):
+    """The `vibe mcp add` line and the TOML block for Mistral Vibe.
+
+    Mirrors install.py's _vibe_command_text() and _vibe_toml_block(); the plugin
+    cannot import install.py. Vibe splits its `command` string into words, so a
+    path with spaces or quotes is quoted for that, then again for the shell.
+    """
+    if sys.platform == "win32":
+        value = f'"{command}"' if " " in command else command
+    else:
+        value = shlex.quote(command)
+    words = ["vibe", "mcp", "add", "qgis", "--transport", "stdio"]
+    if port != DEFAULT_PORT:
+        words += ["--env", f"QGIS_MCP_PORT={port}"]
+    words += ["--command", value]
+    for a in args:
+        words += [f"--arg={a}"] if a.startswith("-") else ["--arg", a]
+    if sys.platform == "win32":
+        # Vibe's own quotes are escaped inside the ones cmd and PowerShell see.
+        quoted = (w.replace('"', '\\"') for w in words)
+        line = " ".join(f'"{w}"' if " " in w else w for w in quoted)
+    else:
+        line = shlex.join(words)
+    toml_args = ", ".join(json.dumps(a, ensure_ascii=False) for a in args)
+    toml = (
+        "[[mcp_servers]]\n"
+        'name = "qgis"\n'
+        'transport = "stdio"\n'
+        f"command = {json.dumps(value, ensure_ascii=False)}\n"
+        f"args = [{toml_args}]"
+    )
+    if port != DEFAULT_PORT:
+        toml += f'\nenv = {{ QGIS_MCP_PORT = "{port}" }}'
+    return f"{line}\n\n{toml}"
 
 
 class MCPConfiguratorDialog(QDialog):
@@ -442,6 +488,7 @@ class MCPConfiguratorDialog(QDialog):
                 "lmstudio",
                 "opencode",
                 "qwen",
+                "vibe",
                 "vscode",
                 "windsurf",
                 "zed",
@@ -837,6 +884,18 @@ class MCPConfiguratorDialog(QDialog):
                 )
             self.preview_label.setText(label)
             self.preview_edit.setPlainText(cmd)
+            return
+
+        if info.get("entry_format") == "vibe_cli":
+            # The same command and args as a JSON client gets, so a checkout
+            # without uv falls back to its venv's Python here too.
+            entry = self._get_server_entry(client, remote, refresh)
+            self.preview_label.setText(
+                "Run this command in your terminal, or add the TOML block to "
+                "~/.vibe/config.toml ($VIBE_HOME/config.toml if set) yourself "
+                "(Vibe Desktop ships no vibe command):"
+            )
+            self.preview_edit.setPlainText(vibe_preview_text(entry["command"], entry["args"], port))
             return
 
         # The whole block, as it stands in the file: "qgis" on its own at the top

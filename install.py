@@ -3,7 +3,8 @@
 
 Symlinks the QGIS plugin and configures MCP clients (Claude Desktop,
 Cursor, VS Code Copilot, Windsurf, Zed, Claude Code, Codex CLI, opencode,
-Kimi Code CLI, Google Antigravity, Gemini CLI, Qwen Code, GitHub Copilot CLI, LM Studio).
+Kimi Code CLI, Google Antigravity, Gemini CLI, Qwen Code, GitHub Copilot CLI, LM Studio,
+Mistral Vibe).
 
 Usage:
     python install.py                          # Interactive menu
@@ -20,6 +21,7 @@ import contextlib
 import json
 import os
 import re
+import shlex
 import shutil
 import subprocess
 import sys
@@ -156,6 +158,10 @@ def _client_registry() -> dict[str, ClientInfo]:
         "qwen": {"path": qwen_cfg, "key": "mcpServers"},
         "copilot-cli": {"path": copilot_cfg, "key": "mcpServers"},
         "lmstudio": {"path": lmstudio_cfg, "key": "mcpServers"},
+        # Mistral Vibe keeps TOML ([[mcp_servers]] in ~/.vibe/config.toml), which this
+        # script does not write; `vibe mcp add` writes it, and without the CLI on PATH
+        # (Vibe Desktop) the manual steps are printed instead.
+        "vibe": {"print_only": True, "entry_format": "vibe_cli", "cli": "vibe"},
     }
 
 
@@ -576,6 +582,91 @@ def _mask_env_values(text: str) -> str:
     return re.sub(r"\b([A-Za-z_][A-Za-z0-9_]*)=[^\n]+", r"\1=***", text)
 
 
+def _cli_server_argv(remote: bool) -> list[str]:
+    """The server command line that CLI-based clients register with `mcp add`."""
+    if remote:
+        return ["uvx", "--from", GITHUB_URL, "qgis-mcp-server"]
+    if shutil.which("uv"):
+        return [
+            "uv",
+            "run",
+            "--no-sync",
+            "--directory",
+            str(REPO_DIR),
+            "src/qgis_mcp/server.py",
+        ]
+    return [str(_venv_python()), str(REPO_DIR / "src" / "qgis_mcp" / "server.py")]
+
+
+def _vibe_command_value(command: str) -> str:
+    """The executable as Vibe's `command` string takes it.
+
+    Vibe splits that string into words, so a path with spaces or quotes needs
+    quoting of its own. On Windows it keeps backslashes literal.
+    """
+    if sys.platform == "win32":
+        return f'"{command}"' if " " in command else command
+    return shlex.quote(command)
+
+
+def _vibe_add_argv(command: str, args: list[str]) -> list[str]:
+    """argv of `vibe mcp add qgis` for a stdio server.
+
+    Vibe's CLI takes the server as --command plus repeatable --arg values, and a
+    value that starts with a dash needs the --arg=<value> form so it is not read
+    as another flag.
+    """
+    argv = ["mcp", "add", "qgis", "--transport", "stdio", "--command", _vibe_command_value(command)]
+    for arg in args:
+        argv += [f"--arg={arg}"] if arg.startswith("-") else ["--arg", arg]
+    return argv
+
+
+def _vibe_command_text(command: str, args: list[str]) -> str:
+    """The `vibe mcp add qgis ...` line to print, quoted for this platform's shell."""
+    words = ["vibe", *_vibe_add_argv(command, args)]
+    if sys.platform == "win32":
+        return subprocess.list2cmdline(words)
+    return shlex.join(words)
+
+
+def _vibe_toml_block(command: str, args: list[str]) -> str:
+    """The [[mcp_servers]] block to add to ~/.vibe/config.toml by hand."""
+    args_toml = ", ".join(json.dumps(a, ensure_ascii=False) for a in args)
+    return (
+        "[[mcp_servers]]\n"
+        'name = "qgis"\n'
+        'transport = "stdio"\n'
+        f"command = {json.dumps(_vibe_command_value(command), ensure_ascii=False)}\n"
+        f"args = [{args_toml}]"
+    )
+
+
+def _vibe_configure(remote: bool) -> None:
+    """Configure Mistral Vibe through `vibe mcp add`, or print the manual steps."""
+    argv = _cli_server_argv(remote)
+    command, args = argv[0], argv[1:]
+    cli_bin = shutil.which("vibe")
+    if cli_bin:
+        result = subprocess.run(
+            [cli_bin, *_vibe_add_argv(command, args)], capture_output=True, text=True
+        )
+        if result.returncode == 0:
+            print("  Configured Mistral Vibe (vibe mcp add qgis).")
+        else:
+            print(f"  Failed to configure Mistral Vibe: {result.stderr.strip()}")
+            print("  If qgis already exists, run `vibe mcp remove qgis` first, then retry.")
+        return
+
+    # Vibe Desktop ships no `vibe` command: give the command and the TOML block.
+    print("  'vibe' CLI not found in PATH - manual setup for Mistral Vibe:")
+    print(f"    {_vibe_command_text(command, args)}")
+    print("  or add this to ~/.vibe/config.toml ($VIBE_HOME/config.toml if set):")
+    for line in _vibe_toml_block(command, args).split("\n"):
+        print(f"    {line}")
+    print("  Then start a new Vibe session.")
+
+
 def configure_client(client_name: str, remote: bool) -> None:
     registry = _client_registry()
     info = registry[client_name]
@@ -583,6 +674,12 @@ def configure_client(client_name: str, remote: bool) -> None:
     # Hermes desktop app: YAML config + bat launcher - print instructions only
     if info.get("entry_format") == "hermes":
         _hermes_instructions(remote)
+        return
+
+    # Mistral Vibe: `vibe mcp add` takes --transport/--command/--arg flags, not the
+    # `-- <command>` shape the other CLIs use.
+    if info.get("entry_format") == "vibe_cli":
+        _vibe_configure(remote)
         return
 
     # CLI-based clients (Claude Code, Codex): use their `mcp add` subcommand
@@ -593,19 +690,7 @@ def configure_client(client_name: str, remote: bool) -> None:
             print(f"  '{cli_name}' CLI not found in PATH – skipping.")
             return
 
-        if remote:
-            add_args = ["uvx", "--from", GITHUB_URL, "qgis-mcp-server"]
-        elif shutil.which("uv"):
-            add_args = [
-                "uv",
-                "run",
-                "--no-sync",
-                "--directory",
-                str(REPO_DIR),
-                "src/qgis_mcp/server.py",
-            ]
-        else:
-            add_args = [str(_venv_python()), str(REPO_DIR / "src" / "qgis_mcp" / "server.py")]
+        add_args = _cli_server_argv(remote)
 
         if cli_name == "claude":
             # Claude Code supports scoped installs; use user scope for QGIS (global tool)
@@ -654,6 +739,22 @@ def unconfigure_client(client_name: str) -> None:
         hermes_cfg = info.get("hermes_cfg")
         cfg_hint = str(hermes_cfg) if hermes_cfg else "%APPDATA%\\Hermes\\config.yaml"
         print(f"  Hermes: remove the 'qgis' key from mcpServers in {cfg_hint} manually.")
+        return
+
+    if info.get("entry_format") == "vibe_cli":
+        cli_bin = shutil.which("vibe")
+        if cli_bin:
+            result = subprocess.run(
+                [cli_bin, "mcp", "remove", "qgis"], capture_output=True, text=True
+            )
+            if result.returncode == 0:
+                print("  Removed qgis from Mistral Vibe.")
+            else:
+                print(f"  Failed to remove qgis from Mistral Vibe: {result.stderr.strip()}")
+        else:
+            print("  'vibe' CLI not found in PATH - remove the [[mcp_servers]] block named")
+            print("  'qgis' from ~/.vibe/config.toml ($VIBE_HOME/config.toml if set) yourself,")
+            print("  or run `vibe mcp remove qgis`.")
         return
 
     if info.get("print_only"):
@@ -724,6 +825,7 @@ ALL_CLIENTS = [
     "qwen",
     "copilot-cli",
     "lmstudio",
+    "vibe",
 ]
 
 
