@@ -184,6 +184,35 @@ def test_the_pinned_release_is_found_in_either_shape(configurator):
     assert configurator.pinned_release(None) is None
 
 
+@pytest.mark.skipif(sys.platform == "win32", reason="POSIX modes")
+def test_the_backup_is_private_while_it_is_written(configurator, tmp_path, monkeypatch):
+    path = tmp_path / "mcp.json"
+    path.write_text('{"API_KEY": "k"}')
+    path.chmod(0o600)
+    modes = []
+    real_copy2 = configurator.shutil.copy2
+
+    def copy2(src, dst):
+        modes.append(stat.S_IMODE(os.stat(dst).st_mode))
+        return real_copy2(src, dst)
+
+    monkeypatch.setattr(configurator.shutil, "copy2", copy2)
+    configurator.write_json_atomic(path, {})
+
+    assert modes == [0o600]
+    assert (tmp_path / "mcp.json.qgis-mcp.bak").read_text() == '{"API_KEY": "k"}'
+    assert sorted(p.name for p in tmp_path.iterdir()) == ["mcp.json", "mcp.json.qgis-mcp.bak"]
+
+
+def test_only_our_own_refresh_flag_is_removed(configurator):
+    args = ["--refresh-package", "other", "--from", "x.zip", "qgis-mcp-server"]
+    assert not configurator._qgis_entry_has_refresh({"command": "uvx", "args": args})
+
+    entry = {"command": "uvx", "args": ["--refresh-package", "qgis-mcp", *args]}
+    assert configurator._qgis_entry_has_refresh(entry)
+    assert configurator._remove_refresh_from_entry(entry)["args"] == args
+
+
 def test_a_refresh_check_survives_an_entry_without_args(configurator):
     assert not configurator._qgis_entry_has_refresh({"command": "uvx", "args": None})
 

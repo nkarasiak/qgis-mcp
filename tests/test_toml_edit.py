@@ -102,6 +102,51 @@ def test_the_users_env_is_kept_however_it_is_written(configurator, tmp_path, old
     assert text.count("\r\n") == (text.count("\n") if "\r\n" in old else 0)
 
 
+def test_dotted_env_keys_take_the_port_too(toml_edit):
+    text = '[mcp_servers.qgis]\ncommand = "a"\nenv.A = "1"\nenv."B" = "2"\n# end\n'
+    entry = {**NEW, "env": {"A": "1", "B": "2", "QGIS_MCP_PORT": "9877"}}
+
+    result = toml_edit.with_entry(text, "mcp_servers", "qgis", entry)
+
+    assert tomllib.loads(result)["mcp_servers"]["qgis"] == entry
+    assert result.endswith("# end\n")
+
+
+@pytest.mark.parametrize("quotes", ['"""', "'''"])
+def test_a_text_that_looks_like_a_table_is_left_alone(toml_edit, quotes):
+    fake = f"note = {quotes}\n[mcp_servers.qgis]\ncommand = 1\n{quotes}\n"
+    text = f'{fake}[mcp_servers.qgis]\ncommand = "a"\n{fake}args = [\n["x"],\n]\n[z]\n'
+    old = tomllib.loads(text)["mcp_servers"]["qgis"]
+
+    result = toml_edit.with_entry(text, "mcp_servers", "qgis", {**old, **NEW})
+
+    assert tomllib.loads(result)["mcp_servers"]["qgis"] == {**old, **NEW}
+    assert result.count(fake) == 2
+
+
+@pytest.mark.parametrize("entry", ['[mcp_servers.qgis]\r\ncommand = "a"\r\n', ""])
+def test_other_lines_keep_their_own_line_ends(toml_edit, entry):
+    text = f"# unix\na = 1\n{entry}[z]\r\nb = 2\nc = 3"
+
+    result = toml_edit.with_entry(text, "mcp_servers", "qgis", dict(NEW))
+
+    assert result.startswith("# unix\na = 1\n")
+    assert "[z]\r\nb = 2\nc = 3" in result
+    assert 'command = "uvx"\r\n' in result
+
+
+def test_a_file_changed_since_it_was_read_is_not_overwritten(configurator, tmp_path):
+    path = tmp_path / "config.toml"
+    path.write_text('[mcp_servers.qgis]\ncommand = "a"\n')
+    data, _ = configurator.load_config(path)
+    path.write_text(CODEX)
+
+    with pytest.raises(ValueError, match="just been changed"):
+        configurator.save_entry(path, data, "mcp_servers", dict(NEW))
+
+    assert path.read_text() == CODEX
+
+
 def test_a_setting_can_be_taken_out_again(toml_edit):
     text = '[mcp_servers.qgis]\nurl = "http://x"\nenv = { A = "1", B = "2" }\n'
 
@@ -116,8 +161,6 @@ def test_a_setting_can_be_taken_out_again(toml_edit):
         'mcp_servers = { qgis = { command = "a" } }\n',
         '[mcp_servers]\nqgis = { command = "a" }\n',
         'mcp_servers = { other = { command = "a" } }\n',
-        'note = """\n[mcp_servers.qgis]\ncommand = "x"\n"""\n[mcp_servers.qgis]\ncommand = "a"\n',
-        '[mcp_servers.qgis]\nurl = "http://x"\n[mcp_servers.qgis.http_headers]\nA = "1"\n',
     ],
 )
 def test_a_form_that_cannot_be_edited_is_refused_and_not_written(configurator, tmp_path, text):
@@ -138,6 +181,16 @@ def test_odd_strings_survive(toml_edit):
     text = toml_edit.with_entry("", "mcp_servers", "qgis", entry)
 
     assert tomllib.loads(text)["mcp_servers"]["qgis"] == entry
+
+
+@pytest.mark.parametrize("body", ["", 'A = "1"\n'])
+def test_a_table_the_entry_loses_goes_but_comments_stay(toml_edit, body):
+    text = f'[mcp_servers.qgis]\nurl = "x"\n[mcp_servers.qgis.env]\n{body}\n# about z\n[z]\n'
+
+    result = toml_edit.with_entry(text, "mcp_servers", "qgis", dict(NEW))
+
+    assert tomllib.loads(result) == {"mcp_servers": {"qgis": NEW}, "z": {}}
+    assert result.endswith("\n# about z\n[z]\n")
 
 
 def test_a_broken_file_is_refused(configurator, tmp_path):

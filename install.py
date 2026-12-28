@@ -443,6 +443,8 @@ def _backup(path: Path) -> None:
     while bak.exists():  # two runs inside the same second
         n += 1
         bak = path.with_suffix(f"{path.suffix}.bak-{stamp}-{n}")
+    # Created 0600: the copy holds the same keys, and gets its mode only at the end.
+    os.close(os.open(bak, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600))
     shutil.copy2(path, bak)
     print(f"  Backup: {bak}")
 

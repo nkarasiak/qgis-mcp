@@ -41,35 +41,45 @@ def _name_pattern(name):
     return rf"(?:{re.escape(name)}|\"{re.escape(name)}\"|'{re.escape(name)}')"
 
 
+def _complete(lines):
+    """True when *lines* are TOML by themselves, not cut inside a value."""
+    try:
+        loads("\n".join(lines) + "\n")
+    except ValueError:
+        return False
+    return True
+
+
 def _table(lines, *names):
     """(index of the table's header, index after its last line), or None."""
     dotted = r"\s*\.\s*".join(_name_pattern(n) for n in names)
     header = re.compile(rf"\s*\[\s*{dotted}\s*\]\s*(#.*)?$")
     for start, line in enumerate(lines):
-        if header.match(line):
+        if header.match(line) and _complete(lines[:start]):
             for end in range(start + 1, len(lines)):
-                if re.match(r"\s*\[", lines[end]):
+                # A value of several lines can have lines that start with "[" too.
+                if re.match(r"\s*\[", lines[end]) and _complete(lines[start:end]):
                     return start, end
             return start, len(lines)
     return None
 
 
-def _set_key(lines, table, key, value):
+def _set_key(lines, table, key, value, eol):
     """Give *key* of *table* the *value*, or take it out when *value* is None."""
     start, end = table
-    first = start + 1
-    new = [] if value is None else [f"{_key(key)} = {_value(value)}"]
-    for i in range(first, end):
-        if not re.match(rf"\s*{_name_pattern(key)}\s*=", lines[i]):
-            continue
-        for after in range(i + 1, end + 1):  # a list can span several lines
-            try:
-                loads("\n".join(lines[i:after]))
-            except ValueError:
-                continue
-            lines[i:after] = new
-            return
-    lines[first:first] = new
+    place = i = start + 1
+    while i < end:
+        after = i + 1
+        while after < end and not _complete(lines[i:after]):  # a list on several lines
+            after += 1
+        if re.match(rf"\s*{_name_pattern(key)}\s*[=.]", lines[i]):  # or "key.a = ..."
+            del lines[i:after]
+            end -= after - i
+            place = i
+        else:
+            i = after
+    if value is not None:
+        lines.insert(place, f"{_key(key)} = {_value(value)}{eol}")
 
 
 def block(key, name, entry):
@@ -88,28 +98,34 @@ def with_entry(text, key, name, entry):
     data = loads(text)
     expected = copy.deepcopy(data)
     expected.setdefault(key, {})[name] = entry
-    eol = "\r\n" if "\r\n" in text else "\n"
-    lines = text.replace("\r\n", "\n").split("\n")
+    lines = text.split("\n")  # a "\r" stays at the end of its line
+    eol = "\r" if "\r\n" in text else ""
 
     old = data.get(key, {}).get(name)
     if old is None:
         while lines and not lines[-1].strip():
             lines.pop()
-        lines += ([""] if lines else []) + [*block(key, name, entry).split("\n"), ""]
+        if lines and not lines[-1].endswith(eol):
+            lines[-1] += eol
+        new = ([""] if lines else []) + block(key, name, entry).split("\n")
+        lines += [*(line + eol for line in new), ""]
     elif isinstance(old, dict) and _table(lines, key, name):
         for k in [*(k for k in old if k not in entry), *entry]:
             before, after = old.get(k), entry.get(k)
             if before == after:
                 continue
             sub = _table(lines, key, name, k)
-            if sub and isinstance(before, dict) and isinstance(after, dict):
+            if sub and after is None:
+                kept = [line for line in lines[slice(*sub)] if re.match(r"\s*(#|$)", line)]
+                lines[slice(*sub)] = kept
+            elif sub and isinstance(before, dict) and isinstance(after, dict):
                 for n in [*(n for n in before if n not in after), *after]:
                     if before.get(n) != after.get(n):
-                        _set_key(lines, _table(lines, key, name, k), n, after.get(n))
+                        _set_key(lines, _table(lines, key, name, k), n, after.get(n), eol)
             else:
-                _set_key(lines, _table(lines, key, name), k, after)
+                _set_key(lines, _table(lines, key, name), k, after, eol)
 
-    result = eol.join(lines)
+    result = "\n".join(lines)
     try:
         done = loads(result) == expected
     except ValueError:

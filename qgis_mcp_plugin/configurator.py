@@ -69,8 +69,21 @@ def write_text_atomic(path, text, newline=None):
             shutil.copymode(path, tmp)
             backup = path.with_name(path.name + ".qgis-mcp.bak")
             if not backup.exists():
-                shutil.copy2(path, backup)
+                _copy_private(path, backup)
         os.replace(tmp, path)
+    except BaseException:
+        with contextlib.suppress(OSError):
+            os.remove(tmp)
+        raise
+
+
+def _copy_private(path, copy):
+    """Copy *path*, never readable by others or half written under the new name."""
+    fd, tmp = tempfile.mkstemp(dir=str(copy.parent), prefix=copy.name + ".", suffix=".tmp")
+    os.close(fd)
+    try:
+        shutil.copy2(path, tmp)
+        os.replace(tmp, copy)
     except BaseException:
         with contextlib.suppress(OSError):
             os.remove(tmp)
@@ -90,6 +103,8 @@ def save_entry(path, data, key, entry):
     """
     if path.suffix == ".toml":
         text = _read_text(path) if path.exists() else ""
+        if toml_edit.loads(text) != data:
+            raise ValueError("the file has just been changed by another program, try again")
         write_text_atomic(path, toml_edit.with_entry(text, key, "qgis", entry), newline="")
         return
     section = config_section(data, key)
@@ -301,12 +316,20 @@ def _qgis_entry_command_args(entry):
     return cmd, entry.get("args", [])
 
 
+def _refresh_flag_index(args):
+    """Where args say "--refresh-package qgis-mcp", None when they do not."""
+    for i, arg in enumerate(args[:-1]):
+        if arg == "--refresh-package" and args[i + 1] == "qgis-mcp":
+            return i
+    return None
+
+
 def _qgis_entry_has_refresh(entry):
     """True when a remote uvx 'qgis' entry has --refresh-package (fails offline)."""
     command, args = _qgis_entry_command_args(entry)
     if command != "uvx" or not isinstance(args, list) or "qgis-mcp-server" not in args:
         return False  # local mode / unknown - leave alone
-    return "--refresh-package" in args
+    return _refresh_flag_index(args) is not None
 
 
 def _remove_refresh_from_entry(entry):
@@ -320,12 +343,10 @@ def _remove_refresh_from_entry(entry):
     args = entry.get("args")
     if not isinstance(args, list):
         return entry
-    try:
-        idx = args.index("--refresh-package")
-    except ValueError:
-        return entry
-    end = idx + 2  # the flag and its value
-    del args[idx:end]
+    idx = _refresh_flag_index(args)
+    if idx is not None:
+        del args[idx]
+        del args[idx]
     return entry
 
 
