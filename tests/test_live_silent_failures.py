@@ -129,6 +129,18 @@ def test_a_geopackage_of_several_layers_is_neither_wiped_nor_half_loaded(qgis, p
     assert "file_layers" not in qgis("add_vector_layer", path=f"{path}|layername=second")
 
 
+@pytest.mark.parametrize(
+    "output, existing",
+    [("t.shp", "t.dbf"), ("t.gpkg", "t.gpkg-journal")],
+)
+def test_a_new_file_does_not_take_over_its_companions(qgis, points, tmp_path, output, existing):
+    (tmp_path / existing).write_bytes(b"someone's data")
+    message = qgis.refused("export_layer", layer_id=points, output_path=str(tmp_path / output))
+    assert existing in message
+    assert (tmp_path / existing).read_bytes() == b"someone's data"
+    assert not (tmp_path / output).exists()
+
+
 def test_a_table_is_not_overwritten_with_itself(qgis, points, tmp_path):
     path = str(tmp_path / "db.gpkg")
     make_two_tables(qgis, points, path)

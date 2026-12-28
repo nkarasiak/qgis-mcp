@@ -273,9 +273,24 @@ class HandlerBase:
 
         QGIS replaces the whole file: writing one layer to a GeoPackage deletes
         its other tables, and writing a layer over its own source leaves
-        whatever could be read while it was being replaced.
+        whatever could be read while it was being replaced. A new .shp or .gpkg
+        also replaces or deletes files left under the names that go with it.
         """
-        if not path or not os.path.isfile(path):
+        if not path:
+            return
+        if not os.path.isfile(path):
+            stem, ext = os.path.splitext(path)
+            companions = []
+            if ext.lower() == ".shp":
+                companions = [stem + e for e in (".dbf", ".shx", ".prj", ".cpg", ".qix")]
+            elif ext.lower() == ".gpkg":
+                companions = [path + "-journal", path + "-wal"]
+            found = [os.path.basename(f) for f in companions if os.path.exists(f)]
+            if found:
+                raise CommandError(
+                    f"{path} does not exist, but writing it would replace or delete "
+                    f"{', '.join(found)}; write to another name"
+                )
             return
         for layer in inputs:
             source = layer.source().split("|", 1)[0]
