@@ -2,7 +2,7 @@
 
 Connect [QGIS](https://qgis.org/) to any AI agent that speaks the [Model Context Protocol (MCP)](https://modelcontextprotocol.io/), so the agent drives QGIS directly: manage layers, edit features, run processing algorithms, render maps, and more.
 
-127 MCP tools covering layer management, feature editing, processing, rendering, styling, layout & atlas authoring, cross-layer SQL, plugin development, and system management. Compatible with QGIS 3.28–4.x. Model and client agnostic: any MCP client works, among them Claude Code, Codex CLI, Gemini CLI, Qwen Code, Kimi Code CLI, GitHub Copilot CLI, opencode, LM Studio, Claude Desktop, Cursor, VS Code, Windsurf, Zed, and more.
+127 MCP tools covering layer management, feature editing, processing, rendering, styling, layout & atlas authoring, cross-layer SQL, plugin development, and system management. Compatible with QGIS 3.28–4.x. Model and client agnostic: any MCP client works, among them Claude Code, Codex CLI, Mistral Vibe, Gemini CLI, Qwen Code, Kimi Code CLI, GitHub Copilot CLI, opencode, LM Studio, Claude Desktop, Cursor, VS Code, Windsurf, Zed, and more.
 
 ## Architecture
 
@@ -155,6 +155,29 @@ Add to `~/.lmstudio/mcp.json` (`%USERPROFILE%\.lmstudio\mcp.json` on Windows):
   }
 }
 ```
+
+</details>
+
+<details>
+<summary>Mistral Vibe</summary>
+
+With the [Vibe CLI](https://github.com/mistralai/mistral-vibe):
+
+```bash
+vibe mcp add qgis --transport stdio --command uvx --arg=--from --arg https://github.com/nkarasiak/qgis-mcp/archive/refs/heads/main.zip --arg qgis-mcp-server
+```
+
+Or add this to `~/.vibe/config.toml` (`$VIBE_HOME/config.toml` when `VIBE_HOME` is set) - this also works for Vibe Desktop, which ships no `vibe` command:
+
+```toml
+[[mcp_servers]]
+name = "qgis"
+transport = "stdio"
+command = "uvx"
+args = ["--from", "https://github.com/nkarasiak/qgis-mcp/archive/refs/heads/main.zip", "qgis-mcp-server"]
+```
+
+A project-local `.vibe/config.toml` works too. Start a new session after a change, and remove the server with `vibe mcp remove qgis`. When the plugin listens on a port other than 9876, add `--env QGIS_MCP_PORT=<port>` to the command, or `env = { QGIS_MCP_PORT = "<port>" }` to the TOML block.
 
 </details>
 
@@ -423,7 +446,7 @@ python install.py   # symlinks plugin + configures your MCP client
 
 `install.py` options: `--clients claude-desktop,cursor`, `--remote` (uvx instead of uv run), `--profile myprofile`, `--uninstall`.
 
-Known client names: `claude-desktop`, `cursor`, `vscode`, `windsurf`, `zed`, `claude-code`, `codex`, `opencode`, `hermes`, `kimi`, `gemini`, `qwen`, `copilot-cli`, `lmstudio` (`hermes` on Windows only).
+Known client names: `claude-desktop`, `cursor`, `vscode`, `windsurf`, `zed`, `claude-code`, `codex`, `opencode`, `hermes`, `kimi`, `gemini`, `qwen`, `copilot-cli`, `lmstudio`, `vibe` (`hermes` on Windows only).
 
 > **Windows (Microsoft Store / MSIX Claude Desktop):** `install.py` uses `--directory` instead of `cwd` in generated configs. This is required for Store-installed Claude Desktop, which runs MCP servers in an MSIX sandbox that silently drops `cwd`. If you configure manually, use `uv --directory "/path/to/qgis-mcp" run --no-sync src/qgis_mcp/server.py` - this works on both MSIX and standalone installs. You can identify a Store install when the config file is under `%LOCALAPPDATA%\Packages\Claude_<id>\LocalCache\Roaming\Claude\` instead of `%APPDATA%\Claude\`.
 

@@ -54,4 +54,4 @@ def test_the_configurator_hardcodes_no_archive_url():
     assert not [s for s in strings if "archive/refs" in s]
     # The dialog cannot be built without Qt, so the wiring is checked in the source:
     assert "return server_archive_url(plugin_version(), latest=refresh)" in source
-    assert source.count("self._server_url(refresh)") == 3  # entry, CLI preview, Hermes
+    assert source.count("self._server_url(refresh)") == 4  # entry, CLI preview, Hermes, Vibe

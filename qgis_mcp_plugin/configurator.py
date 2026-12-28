@@ -305,6 +305,15 @@ def _client_config_registry(repo_dir):
         "qwen": {"path": qwen_cfg, "key": "mcpServers"},
         "copilot-cli": {"path": copilot_cfg, "key": "mcpServers"},
         "lmstudio": {"path": lmstudio_cfg, "key": "mcpServers"},
+        # Mistral Vibe: `vibe mcp add` writes ~/.vibe/config.toml; the dialog prints the
+        # command and the TOML block, since Vibe Desktop ships no `vibe` command.
+        # (The plugin cannot import install.py, so the command building is duplicated.)
+        "vibe": {
+            "print_only": True,
+            "entry_format": "vibe_cli",
+            "cli": "vibe",
+            "hint": "Run the command below or paste the TOML block, then start a new Vibe session.",
+        },
     }
 
 
@@ -432,6 +441,7 @@ class MCPConfiguratorDialog(QDialog):
                 "lmstudio",
                 "opencode",
                 "qwen",
+                "vibe",
                 "vscode",
                 "windsurf",
                 "zed",
@@ -827,6 +837,46 @@ class MCPConfiguratorDialog(QDialog):
                 )
             self.preview_label.setText(label)
             self.preview_edit.setPlainText(cmd)
+            return
+
+        if info.get("entry_format") == "vibe_cli":
+            # Mirrors install.py's _vibe_configure(); the plugin cannot import install.py.
+            if remote:
+                command = "uvx"
+                args = ["--from", self._server_url(refresh), "qgis-mcp-server"]
+                if refresh:
+                    args = ["--refresh-package", "qgis-mcp", *args]
+            else:
+                command = self._find_uv() or "uv"
+                args = [
+                    "--directory",
+                    str(self.repo_dir),
+                    "run",
+                    "--no-sync",
+                    "src/qgis_mcp/server.py",
+                ]
+            argv = ["vibe", "mcp", "add", "qgis", "--transport", "stdio"]
+            if port != DEFAULT_PORT:
+                argv += ["--env", f"QGIS_MCP_PORT={port}"]
+            argv += ["--command", command]
+            for a in args:
+                argv += [f"--arg={a}"] if a.startswith("-") else ["--arg", a]
+            cmd = " ".join(f'"{w}"' if " " in w else w for w in argv)
+            toml_args = ", ".join(json.dumps(a, ensure_ascii=False) for a in args)
+            toml = (
+                "[[mcp_servers]]\n"
+                'name = "qgis"\n'
+                'transport = "stdio"\n'
+                f"command = {json.dumps(command, ensure_ascii=False)}\n"
+                f"args = [{toml_args}]"
+            )
+            if port != DEFAULT_PORT:
+                toml += f'\nenv = {{ QGIS_MCP_PORT = "{port}" }}'
+            self.preview_label.setText(
+                "Run this command in your terminal, or add the TOML block to "
+                "~/.vibe/config.toml yourself (Vibe Desktop ships no vibe command):"
+            )
+            self.preview_edit.setPlainText(f"{cmd}\n\n{toml}")
             return
 
         # The whole block, as it stands in the file: "qgis" on its own at the top

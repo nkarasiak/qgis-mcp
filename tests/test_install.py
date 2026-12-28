@@ -5,6 +5,7 @@ import ast
 import json
 import os
 import stat
+import subprocess
 import sys
 from pathlib import Path
 
@@ -556,3 +557,79 @@ def test_write_json_never_leaves_the_config_readable_by_others(tmp_path, monkeyp
     assert json.loads(path.read_text()) == {"env": {"API_KEY": "k"}}
     # Another writer's staging file at the old fixed name is not touched.
     assert stale.read_text() == "left over"
+
+
+# ── Mistral Vibe (CLI-shaped client) ────────────────────────────────────────
+
+
+def test_vibe_is_offered_as_a_cli_client():
+    registry = install._client_registry()
+    assert "vibe" in install.ALL_CLIENTS
+    assert registry["vibe"] == {"print_only": True, "entry_format": "vibe_cli", "cli": "vibe"}
+
+
+def test_vibe_add_argv_puts_flag_values_in_the_equals_form():
+    argv = install._vibe_add_argv(
+        "uvx", ["--from", "https://example.com/qgis.zip", "qgis-mcp-server"]
+    )
+    assert argv == [
+        "mcp",
+        "add",
+        "qgis",
+        "--transport",
+        "stdio",
+        "--command",
+        "uvx",
+        "--arg=--from",
+        "--arg",
+        "https://example.com/qgis.zip",
+        "--arg",
+        "qgis-mcp-server",
+    ]
+
+
+def test_configure_vibe_runs_vibe_mcp_add_when_the_cli_is_present(monkeypatch):
+    runs = []
+
+    def fake_run(argv, **kwargs):
+        runs.append(argv)
+        return subprocess.CompletedProcess(argv, 0, stdout="", stderr="")
+
+    monkeypatch.setattr(
+        install.shutil, "which", lambda name: "/usr/bin/vibe" if name == "vibe" else None
+    )
+    monkeypatch.setattr(install.subprocess, "run", fake_run)
+
+    install.configure_client("vibe", remote=True)
+
+    assert runs == [
+        [
+            "/usr/bin/vibe",
+            *install._vibe_add_argv("uvx", ["--from", install.GITHUB_URL, "qgis-mcp-server"]),
+        ]
+    ]
+
+
+def test_configure_vibe_prints_the_manual_steps_without_the_cli(monkeypatch, capsys):
+    monkeypatch.setattr(install.shutil, "which", lambda name: None)
+
+    install.configure_client("vibe", remote=True)
+
+    out = capsys.readouterr().out
+    assert "vibe mcp add qgis --transport stdio" in out
+    assert "[[mcp_servers]]" in out
+    assert 'name = "qgis"' in out
+
+
+def test_unconfigure_vibe_without_the_cli_points_at_the_toml_file(monkeypatch, capsys):
+    monkeypatch.setattr(install.shutil, "which", lambda name: None)
+
+    install.unconfigure_client("vibe")
+
+    assert "~/.vibe/config.toml" in capsys.readouterr().out
+
+
+def test_configurator_registers_vibe_as_a_cli_client():
+    src = CONFIGURATOR.read_text(encoding="utf-8")
+    assert '"entry_format": "vibe_cli"' in src
+    assert '"cli": "vibe"' in src
